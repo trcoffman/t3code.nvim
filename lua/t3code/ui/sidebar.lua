@@ -2,6 +2,7 @@
 local store = require("t3code.store")
 local util = require("t3code.util")
 local pickers = require("t3code.pickers")
+local filter = require("t3code.ui.filter")
 
 local M = {}
 
@@ -156,10 +157,21 @@ local function render()
     end
   end
   add(("T3 Code  %s"):format(#notes > 0 and "(" .. table.concat(notes, ", ") .. ")" or ""), { kind = "header" }, { { 0, -1, "Title" } })
+  local summary = filter.summary()
+  if summary then
+    local text = "Showing " .. summary
+    if vim.fn.strdisplaywidth(text) > WIDTH - 1 then
+      text = vim.fn.strcharpart(text, 0, WIDTH - 2) .. "…"
+    end
+    add(text, { kind = "filter" }, { { 0, #"Showing", "Comment" }, { #"Showing", -1, "WarningMsg" } })
+  end
   add("", { kind = "none" })
 
-  local sections = M.sections(store.list(), os.time())
-  local multiple_projects = vim.tbl_count(store.projects) > 1
+  local listed = vim.tbl_filter(filter.matches, store.list())
+  local sections = M.sections(listed, os.time())
+  -- A tag that every row would share says nothing.
+  local multiple_projects = vim.tbl_count(store.projects) > 1 and not filter.only_project()
+  local only_env = filter.only_env()
   local any = false
   for _, section in ipairs(SECTIONS) do
     local threads = sections[section.id]
@@ -208,7 +220,7 @@ local function render()
             local state = snapshot and (snapshot.isDraft and "draft" or snapshot.state)
             segments[#segments + 1] = { icon .. " " .. table.concat(text, " "), PR_HL[state] or "Comment" }
           end
-          if not store.is_local(thread) then
+          if not store.is_local(thread) and thread._env ~= only_env then
             segments[#segments + 1] = { require("t3code.envs").label(thread._env), "Special" }
           end
           if multiple_projects then
@@ -238,7 +250,10 @@ local function render()
   end
 
   if not any then
-    add(store.synced and "No threads yet." or "Connecting…", { kind = "none" }, { { 0, -1, "Comment" } })
+    local empty = not store.synced and "Connecting…"
+      or filter.active() and #store.list() > 0 and "No threads match. F shows all."
+      or "No threads yet."
+    add(empty, { kind = "none" }, { { 0, -1, "Comment" } })
   end
 
   vim.bo[state.buf].modifiable = true
@@ -305,6 +320,8 @@ local function set_keymaps(buf)
     end
     if node.kind == "thread" then
       require("t3code").open(node.id)
+    elseif node.kind == "filter" then
+      filter.pick_projects()
     elseif node.kind == "section" then
       set_collapsed(node.id, not section_collapsed(node.id))
     elseif node.kind == "more" then
@@ -374,14 +391,13 @@ local function set_keymaps(buf)
   map("h", collapse, "close section / go to its header")
   map("<CR>", activate, "open thread / fold section")
   map("o", activate, "open thread / fold section")
+  -- The thread's project under the cursor, else the one project the sidebar is filtered to.
   local function project_at_cursor()
     local node = node_at_cursor()
-    if not node then
-      return nil
-    end
-    if node.kind == "thread" then
+    if node and node.kind == "thread" then
       return store.projects[store.threads[node.id].projectId]
     end
+    return filter.only_project()
   end
   map("n", function()
     require("t3code").new_thread(project_at_cursor())
@@ -395,6 +411,9 @@ local function set_keymaps(buf)
   map("/", function()
     require("t3code").search()
   end, "search threads")
+  map("fp", filter.pick_projects, "filter by project")
+  map("fe", filter.pick_envs, "filter by environment")
+  map("F", filter.clear, "clear the filters")
   map("R", render, "redraw")
   map("gp", function()
     local node = node_at_cursor()
@@ -449,6 +468,7 @@ function M.attach(w)
   if not subscribed then
     subscribed = true
     store.on_change(schedule_render)
+    filter.on_change(render)
   end
   render()
 end

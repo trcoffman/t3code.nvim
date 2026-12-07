@@ -191,7 +191,15 @@ way and nothing waits on you), Snoozed, and Settled. `<CR>` or `l` on a section 
 Settled start folded. A section lists 15 threads; `<CR>` on "… N more" shows the rest, and "▴ show fewer" (or folding the section) goes back to 15. Each thread takes two lines: the full title, then (when it needs an approval or answer) "needs you", its pull requests (`#123 #124`, coloured by open, merged, closed or draft, with `+N` past two), its project if you have more than one, and its age. `j` and `k` move between threads.
 
 Sidebar: `<CR>` open or fold, `n` new thread in the project of the thread under the cursor, `w` the same but choose where it
-runs, `N` new thread for the current directory's project, `/` search, `R` redraw, `q` close the tab.
+runs, `N` new thread for the current directory's project, `/` search, `fp` filter by project, `fe` filter by environment,
+`F` clear the filters, `R` redraw, `q` close the tab.
+
+Filters: `fp` and `fe` open a checklist of projects or environments, each with its thread count. Every tick applies at
+once, so the sidebar behind the picker follows; "Done" closes it, "Show all" clears that filter. Nothing ticked lists
+everything. The project list offers only projects in the environments you've ticked. While a filter is on, the header
+reads "Showing one, two · @vps" (`<CR>` on it reopens the project checklist), section counts cover only what's shown,
+and a project or environment tag that every row would share is dropped. Filtered to one project, `n` and `w` start a
+thread there from any row. Filters last until Neovim exits.
 
 ## Questions and the tab's directory
 
@@ -233,7 +241,7 @@ keys = {
 }
 ```
 
-Ids: `palette threads search archived new new-ask sidebar write stop model access plan diff diff-all history
+Ids: `palette threads search archived new new-ask sidebar filter-projects filter-envs filter-clear write stop model access plan diff diff-all history
 revset pr panel restart`. Thread actions need an open thread. `send_context` opens the composer with the
 selection (or current line) quoted with its file and line range.
 

@@ -60,4 +60,70 @@ check(#vim.api.nvim_list_tabpages() == 1, "T3Sidebar inside the T3 tab closes it
 vim.cmd("T3Sidebar")
 check(#vim.api.nvim_list_tabpages() == 2, "and opens it again")
 
+-- Filters: a project checklist and an environment checklist, applied as each tick lands.
+local filter = require("t3code.ui.filter")
+local pickers = require("t3code.pickers")
+store.synced = true
+t3.config.environments = { { name = "vps", origin = "https://vps.example.com" } }
+store.projects.p3 = { id = "p3", title = "three", workspaceRoot = "/srv/three", _env = "vps" }
+store.threads.D = { id = "D", projectId = "p3", title = "D", status = "idle", _env = "vps" }
+local function sidebar_text()
+  local buf = require("t3code.ui.sidebar").buffer()
+  require("t3code").sidebar() -- reopen so the tab renders now, not on the debounce timer
+  require("t3code").sidebar()
+  return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+end
+-- A picker stub that ticks what `choose` says, in order, then Done.
+local function choose(...)
+  local queue = { ... }
+  local pick = pickers.pick
+  pickers.pick = function(opts)
+    local want = table.remove(queue, 1) or "^Done"
+    for _, item in ipairs(opts.items) do
+      if item.label:find(want) then
+        if want == "^Done" then pickers.pick = pick end
+        return opts.on_select(item.value)
+      end
+    end
+    pickers.pick = pick
+    error("no picker item matching " .. want)
+  end
+end
+
+local before = sidebar_text()
+check(before:find("\n  ○ A") and before:find("\n  ○ B") and before:find("\n  ○ D"), "unfiltered, every thread is listed")
+choose("%] one ", "%] two ")
+filter.pick_projects()
+local text = sidebar_text()
+check(text:find("Showing one, two") ~= nil, "the header names the chosen projects")
+check(text:find("○ A") and text:find("○ B") and not text:find("○ D"), "only the chosen projects' threads are listed")
+
+choose("%[x%] two ")
+filter.pick_projects()
+text = sidebar_text()
+check(text:find("○ A") and not text:find("○ B"), "unticking a project hides its threads")
+check(filter.only_project() and filter.only_project().id == "p1", "one project ticked is the sidebar's project")
+
+filter.clear()
+choose("^%[ %] vps")
+filter.pick_envs()
+text = sidebar_text()
+check(text:find("Showing @vps") and text:find("○ D") and not text:find("○ A"), "an environment filter lists only its threads")
+local offered = {}
+do
+  local pick = pickers.pick
+  pickers.pick = function(opts)
+    pickers.pick = pick
+    for _, item in ipairs(opts.items) do offered[#offered + 1] = item.label end
+  end
+end
+filter.pick_projects()
+offered = table.concat(offered, "\n")
+check(offered:find("three  @vps") and not offered:find("%] one ") and not offered:find("%] two "), "the project list offers only the chosen environments' projects")
+
+choose("^Show all")
+filter.pick_envs()
+check(not filter.active(), "Show all clears the filter")
+check(not sidebar_text():find("Showing"), "and the header line goes")
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

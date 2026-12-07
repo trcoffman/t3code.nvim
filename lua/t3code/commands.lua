@@ -50,6 +50,9 @@ local function commands()
     { id = "envs", label = "Environments: list, reconnect, forget…", run = function() require("t3code.env_ui").manage() end },
     { id = "env-add", label = "Environments: add a remote one…", run = function() require("t3code.env_ui").add() end },
     { id = "sidebar", label = "Sidebar: show or hide the T3 Code tab", run = function() t3.sidebar() end },
+    { id = "filter-projects", label = "Sidebar: filter by project…", run = function() require("t3code.ui.filter").pick_projects() end },
+    { id = "filter-envs", label = "Sidebar: filter by environment…", run = function() require("t3code.ui.filter").pick_envs() end },
+    { id = "filter-clear", label = "Sidebar: show every project and environment", run = function() require("t3code.ui.filter").clear() end },
 
     { id = "write", label = "Message: write…", when = has_thread, run = function()
       local id = thread_ui().current_thread_id()
