@@ -1,5 +1,6 @@
--- Moving a thread between the sidebar's sections: settle, snooze, pin, archive. Each toggles, so
--- the same key undoes it.
+-- Moving a thread between the sidebar's sections: settle, snooze, pin. Each toggles, so the same
+-- key undoes it. Archiving is left to the desktop app (one stray key hid a thread here); this side
+-- only brings a thread back.
 local store = require("t3code.store")
 
 local M = {}
@@ -37,12 +38,11 @@ function M.pin(thread_id)
 end
 
 ---@param thread_id string
-function M.archive(thread_id)
+function M.unarchive(thread_id)
   local thread = thread_of(thread_id)
-  if not thread then
-    return
+  if thread and thread.archived then
+    require("t3code").dispatch({ type = "thread.unarchive", threadId = thread_id })
   end
-  require("t3code").dispatch({ type = thread.archived and "thread.unarchive" or "thread.archive", threadId = thread_id })
 end
 
 local function utc(epoch)
@@ -95,7 +95,7 @@ function M.snooze(thread_id)
   })
 end
 
---- Binds `gs` settle, `gz` snooze, `gk` keep (pin), `gx` archive on a buffer.
+--- Binds `gs` settle, `gz` snooze, `gk` keep (pin) on a buffer.
 ---@param buf integer
 ---@param thread_at fun(): string|nil the thread the keys act on
 function M.map(buf, thread_at)
@@ -110,7 +110,6 @@ function M.map(buf, thread_at)
   map("gs", M.settle, "settle or unsettle the thread")
   map("gz", M.snooze, "snooze the thread, or wake it")
   map("gk", M.pin, "pin or unpin the thread")
-  map("gx", M.archive, "archive or unarchive the thread")
 end
 
 return M

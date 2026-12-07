@@ -68,7 +68,7 @@ local function commands()
     { id = "settle", label = "Thread: settle or unsettle", when = has_thread, run = function() require("t3code.organize").settle(thread_ui().current_thread_id()) end },
     { id = "snooze", label = "Thread: snooze or wake", when = has_thread, run = function() require("t3code.organize").snooze(thread_ui().current_thread_id()) end },
     { id = "pin", label = "Thread: pin or unpin", when = has_thread, run = function() require("t3code.organize").pin(thread_ui().current_thread_id()) end },
-    { id = "archive", label = "Thread: archive or unarchive", when = has_thread, run = function() require("t3code.organize").archive(thread_ui().current_thread_id()) end },
+    { id = "unarchive", label = "Thread: unarchive", when = function(_, thread) return thread ~= nil and thread.archived == true end, run = function() require("t3code.organize").unarchive(thread_ui().current_thread_id()) end },
     { id = "answer", label = "Question: answer…", when = question_pending, run = function()
       require("t3code.questions").answer(thread_ui().current_thread_id())
     end },
