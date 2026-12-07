@@ -127,7 +127,10 @@ end
 ---@field collapsed table<string, boolean>
 ---@field expanded_all table<string, boolean>
 ---@field timer uv.uv_timer_t|nil
+---@field width integer|nil the sidebar window's width at the last render
 local state = { nodes = {}, collapsed = {}, expanded_all = {} }
+-- The width the user last resized the sidebar to; WIDTH until they do.
+local chosen_width = WIDTH
 local subscribed = false
 
 local function valid()
@@ -138,6 +141,10 @@ local function render()
   if not valid() then
     return
   end
+  -- Lines fill the window the sidebar is shown in, so widening it shows more of each title.
+  local win = vim.fn.bufwinid(state.buf)
+  state.width = win ~= -1 and vim.api.nvim_win_get_width(win) or nil
+  local cols = win ~= -1 and state.width - vim.fn.getwininfo(win)[1].textoff or chosen_width
   local lines, marks, nodes = {}, {}, {}
   local function add(text, node, hls)
     lines[#lines + 1] = text
@@ -160,8 +167,8 @@ local function render()
   local summary = filter.summary()
   if summary then
     local text = "Showing " .. summary
-    if vim.fn.strdisplaywidth(text) > WIDTH - 1 then
-      text = vim.fn.strcharpart(text, 0, WIDTH - 2) .. "…"
+    if vim.fn.strdisplaywidth(text) > cols - 1 then
+      text = vim.fn.strcharpart(text, 0, cols - 2) .. "…"
     end
     add(text, { kind = "filter" }, { { 0, #"Showing", "Comment" }, { #"Showing", -1, "WarningMsg" } })
   end
@@ -193,7 +200,7 @@ local function render()
           local thread = threads[i]
           local icon = pickers.STATUS_ICON[thread.status] or "·"
           local title = thread.title:gsub("%s+", " ")
-          local room = WIDTH - 5
+          local room = cols - 5
           if vim.fn.strdisplaywidth(title) > room then
             title = vim.fn.strcharpart(title, 0, room - 1) .. "…"
           end
@@ -235,8 +242,8 @@ local function render()
             hls[#hls + 1] = { #meta, #meta + #segment[1], segment[2] }
             meta = meta .. segment[1]
           end
-          if vim.fn.strdisplaywidth(meta) > WIDTH - 1 then
-            meta = vim.fn.strcharpart(meta, 0, WIDTH - 2) .. "…"
+          if vim.fn.strdisplaywidth(meta) > cols - 1 then
+            meta = vim.fn.strcharpart(meta, 0, cols - 2) .. "…"
           end
           add(meta, vim.tbl_extend("force", node, { meta = true }), hls)
         end
@@ -432,6 +439,11 @@ end
 
 M.WIDTH = WIDTH
 
+--- The width the sidebar should open at: the default until the user resizes it.
+function M.width()
+  return chosen_width
+end
+
 --- The sidebar buffer, created on first use.
 function M.buffer()
   if not valid() then
@@ -469,6 +481,20 @@ function M.attach(w)
     subscribed = true
     store.on_change(schedule_render)
     filter.on_change(render)
+    vim.api.nvim_create_autocmd("WinResized", {
+      group = vim.api.nvim_create_augroup("t3code.sidebar.resize", {}),
+      callback = function()
+        local win = valid() and vim.fn.bufwinid(state.buf) or -1
+        if win == -1 or vim.api.nvim_win_get_width(win) == state.width then
+          return
+        end
+        -- Left alone in its tab, the sidebar fills the screen: worth re-fitting, not remembering.
+        if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(win)) > 1 then
+          chosen_width = vim.api.nvim_win_get_width(win)
+        end
+        render()
+      end,
+    })
   end
   render()
 end

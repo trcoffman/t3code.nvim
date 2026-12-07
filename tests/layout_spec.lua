@@ -126,4 +126,27 @@ filter.pick_envs()
 check(not filter.active(), "Show all clears the filter")
 check(not sidebar_text():find("Showing"), "and the header line goes")
 
+-- Resizing the sidebar re-fits its lines to the new width, and the layout keeps that width.
+local sidebar = require("t3code.ui.sidebar")
+store.threads.E = { id = "E", projectId = "p1", title = ("long title "):rep(10), status = "idle" }
+local function sidebar_win()
+  return vim.fn.bufwinid(sidebar.buffer())
+end
+local function title_line()
+  for _, line in ipairs(vim.api.nvim_buf_get_lines(sidebar.buffer(), 0, -1, false)) do
+    if line:find("long title") then return line end
+  end
+end
+sidebar_text()
+check(vim.fn.strdisplaywidth(title_line()) <= sidebar.WIDTH, "a long title is cut to the default width")
+vim.api.nvim_win_set_width(sidebar_win(), 50)
+vim.api.nvim_exec_autocmds("WinResized", {}) -- a headless nvim never redraws, so never fires it
+local wide = title_line()
+check(vim.fn.strdisplaywidth(wide) > sidebar.WIDTH and vim.fn.strdisplaywidth(wide) <= 50, "widening the sidebar shows more of the title")
+t3.open("A")
+vim.cmd("close") -- the sidebar alone fills the screen, which is not a width anyone chose
+vim.api.nvim_exec_autocmds("WinResized", {})
+t3.open("A")
+check(vim.api.nvim_win_get_width(sidebar_win()) == 50, "the layout keeps the width the user chose")
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

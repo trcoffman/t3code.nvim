@@ -144,7 +144,7 @@ local function ensure_content()
   style_content(win)
   vim.api.nvim_win_set_buf(win, home())
   style_content(win)
-  vim.api.nvim_win_set_width(assert(sidebar_win()), sidebar().WIDTH)
+  vim.api.nvim_win_set_width(assert(sidebar_win()), sidebar().width())
   if context then
     vim.api.nvim_win_set_width(context, require("t3code.ui.context").WIDTH)
   end
@@ -162,7 +162,7 @@ function M.open()
     style_content(0)
   end
   if not sidebar_win() then
-    vim.cmd(("topleft vertical %dsplit"):format(sidebar().WIDTH))
+    vim.cmd(("topleft vertical %dsplit"):format(sidebar().width()))
     sidebar().attach(vim.api.nvim_get_current_win())
   end
   ensure_content()
