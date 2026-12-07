@@ -36,7 +36,11 @@ local commands = {
     nargs = "*",
     desc = "Search every thread's messages",
   },
-  T3New = { fn = function() t3().new_thread() end, desc = "Start a thread in a project" },
+  T3New = {
+    fn = function(args) t3().new_thread(nil, { pick = args.bang }) end,
+    bang = true,
+    desc = "Start a thread in the current directory's project (!: pick the project)",
+  },
   T3Diff = { fn = function() t3().diff() end, desc = "Diff the open thread's changes in diffview" },
   T3Interrupt = {
     fn = function()

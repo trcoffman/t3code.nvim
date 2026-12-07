@@ -45,6 +45,7 @@ local function commands()
     { id = "search", label = "Threads: search messages…", run = function() t3.search() end },
     { id = "archived", label = "Threads: archived…", run = function() require("t3code.pickers").threads({ archived = true }) end },
     { id = "new", label = "New thread", run = function() t3.new_thread() end },
+    { id = "new-pick", label = "New thread: choose project", run = function() t3.new_thread(nil, { pick = true }) end },
     { id = "new-ask", label = "New thread: choose where it runs", run = function() t3.new_thread(nil, { ask = true }) end },
     { id = "envs", label = "Environments: list, reconnect, forget…", run = function() require("t3code.env_ui").manage() end },
     { id = "env-add", label = "Environments: add a remote one…", run = function() require("t3code.env_ui").add() end },

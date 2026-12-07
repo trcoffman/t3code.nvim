@@ -127,7 +127,7 @@ it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitla
 | `:T3Sidebar` | Open the T3 Code tab (sidebar plus one content window); again from inside it closes it |
 | `:T3Threads` / `:T3Archived` | Pick a thread. Settled and archived threads are hidden; `alt-s` and `alt-a` show them (`s` and `a` badges in the snacks title). `:T3Archived` lists only archived threads. The archive is read from each environment when asked for (the live stream doesn't carry it); one that doesn't answer in 5s is skipped for the session |
 | `:T3Search [text]` | Search every thread's messages, live, on the server |
-| `:T3New` | Start a thread in a project |
+| `:T3New[!]` | Start a thread in the current directory's project, or pick one if it isn't in any (`!`: always pick the project) |
 | `:T3Send [text]` | Message the open thread; no text opens a compose buffer |
 | `:T3Interrupt` | Interrupt the open thread's run |
 | `:T3Diff` | Pick which of the thread's changes to review in diffview |
