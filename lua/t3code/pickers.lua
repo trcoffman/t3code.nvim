@@ -97,12 +97,47 @@ local function fzf_actions(lookup, on_select)
   }
 end
 
----@param opts t3code.PickOpts & { items: t3code.PickItem[] }
+---@class t3code.PickToggle
+---@field name string  snacks option name; snacks derives the `toggle_<name>` action and title badge from it
+---@field key string   a letter: alt+key flips it, and the letter is the snacks title badge
+---@field label string what the vim.ui.select fallback offers to show or hide
+---@field on boolean|nil  the starting state
+
+---@alias t3code.PickState table<string, boolean> toggle name -> on
+
+local SHOW_TOGGLE = {} -- vim.ui.select values for the "show / hide" entries are { [SHOW_TOGGLE] = name }
+
+--- A list, or a function of the toggles' state that returns one. The function may instead return
+--- nil and hand the list to `done` later, when it has to ask a server first.
+---@alias t3code.PickItems t3code.PickItem[]|fun(state: t3code.PickState, done: fun(items: t3code.PickItem[])): t3code.PickItem[]|nil
+
+---@param opts t3code.PickOpts & { items: t3code.PickItems, toggles: t3code.PickToggle[]|nil }
 function M.pick(opts)
   local which = backend()
   -- Pickers hand focus back wherever they like; a choice about this window's thread acts from it.
   local origin = vim.api.nvim_get_current_win()
   local select = opts.on_select
+  local toggles = opts.toggles or {}
+  local state = {} ---@type t3code.PickState
+  for _, toggle in ipairs(toggles) do
+    state[toggle.name] = toggle.on or false
+  end
+  --- Calls `cb` with the list for state `s`, at once when it is at hand.
+  local function resolve(s, cb)
+    if type(opts.items) ~= "function" then
+      return cb(opts.items)
+    end
+    local later
+    local now = opts.items(s, function(list)
+      later = list
+      vim.schedule(function()
+        cb(list)
+      end)
+    end)
+    if now and not later then
+      cb(now)
+    end
+  end
   opts = vim.tbl_extend("force", opts, {
     on_select = function(value)
       if vim.api.nvim_win_is_valid(origin) then
@@ -111,39 +146,117 @@ function M.pick(opts)
       select(value)
     end,
   })
-  if which == "snacks" then
-    local items = {}
-    for i, item in ipairs(opts.items) do
-      items[i] = snacks_item(i, item)
+  --- Reopens with one toggle flipped, for backends that cannot refresh a list in place.
+  local function reopen(name)
+    local flipped = {}
+    for i, toggle in ipairs(toggles) do
+      flipped[i] = vim.tbl_extend("force", toggle, { on = (toggle.name == name) ~= state[toggle.name] })
     end
-    return require("snacks").picker.pick(vim.tbl_extend("force", {
+    M.pick(vim.tbl_extend("force", opts, { on_select = select, toggles = flipped }))
+  end
+  if which == "snacks" then
+    local spec = {
       title = opts.title,
-      items = items,
       format = snacks_format,
       confirm = snacks_confirm(opts.on_select),
-    }, snacks_layout(opts.items)))
-  elseif which == "fzf-lua" then
-    local lines = {}
+    }
+    if type(opts.items) == "function" then
+      spec.toggles = {}
+      spec.win = { input = { keys = {} }, list = { keys = {} } }
+      for _, toggle in ipairs(toggles) do
+        local key, action = ("<a-%s>"):format(toggle.key), "toggle_" .. toggle.name
+        spec[toggle.name] = state[toggle.name]
+        spec.toggles[toggle.name] = toggle.key
+        spec.win.input.keys[key] = { action, mode = { "i", "n" } }
+        spec.win.list.keys[key] = action
+      end
+      spec.finder = function(picker_opts, ctx)
+        local s = {}
+        for _, toggle in ipairs(toggles) do
+          s[toggle.name] = picker_opts[toggle.name] or false
+        end
+        return function(emit)
+          -- Snacks runs this in a fast event, where building the list (or asking a server for
+          -- it) cannot call Vimscript; it is built on the main loop while this waits.
+          local list
+          vim.schedule(function()
+            local ok, now = pcall(opts.items, s, function(found)
+              list = found
+              ctx.async:resume()
+            end)
+            if not ok then
+              list = {}
+              vim.notify("t3code: " .. tostring(now), vim.log.levels.ERROR)
+            elseif now then
+              list = now
+            else
+              return -- `done` resumes
+            end
+            ctx.async:resume()
+          end)
+          ctx.async:suspend()
+          for i, item in ipairs(list or {}) do
+            emit(snacks_item(i, item))
+          end
+        end
+      end
+      -- The list is not known yet; computed lists are threads, which all carry previews.
+      return require("snacks").picker.pick(vim.tbl_extend("force", spec, { preview = "preview" }))
+    end
+    spec.items = {}
     for i, item in ipairs(opts.items) do
-      lines[i] = fzf_line(i, item.label)
+      spec.items[i] = snacks_item(i, item)
     end
-    return require("fzf-lua").fzf_exec(lines, {
-      prompt = opts.title .. "> ",
-      fzf_opts = { ["--delimiter"] = "\t", ["--with-nth"] = "2.." },
-      actions = fzf_actions(function()
-        return opts.items
-      end, opts.on_select),
-    })
+    return require("snacks").picker.pick(vim.tbl_extend("force", spec, snacks_layout(opts.items)))
   end
-  vim.ui.select(opts.items, {
-    prompt = opts.title,
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(item)
-    if item then
-      opts.on_select(item.value)
+  resolve(state, function(items)
+    if which == "fzf-lua" then
+      local lines = {}
+      for i, item in ipairs(items) do
+        lines[i] = fzf_line(i, item.label)
+      end
+      local actions = fzf_actions(function()
+        return items
+      end, opts.on_select)
+      local fzf_opts = { ["--delimiter"] = "\t", ["--with-nth"] = "2.." }
+      local hints = {}
+      for _, toggle in ipairs(toggles) do
+        actions["alt-" .. toggle.key] = function()
+          reopen(toggle.name)
+        end
+        hints[#hints + 1] = ("alt-%s: %s %s"):format(toggle.key, state[toggle.name] and "hide" or "show", toggle.label)
+      end
+      if #hints > 0 then
+        fzf_opts["--header"] = table.concat(hints, "  ")
+      end
+      return require("fzf-lua").fzf_exec(lines, {
+        prompt = opts.title .. "> ",
+        fzf_opts = fzf_opts,
+        actions = actions,
+      })
     end
+    if #toggles > 0 then
+      items = vim.list_extend({}, items)
+      for _, toggle in ipairs(toggles) do
+        items[#items + 1] = {
+          label = ("%s %s…"):format(state[toggle.name] and "Hide" or "Show", toggle.label),
+          value = { [SHOW_TOGGLE] = toggle.name },
+        }
+      end
+    end
+    vim.ui.select(items, {
+      prompt = opts.title,
+      format_item = function(item)
+        return item.label
+      end,
+    }, function(item)
+      local flip = item and type(item.value) == "table" and item.value[SHOW_TOGGLE]
+      if flip then
+        reopen(flip)
+      elseif item then
+        opts.on_select(item.value)
+      end
+    end)
   end)
 end
 
@@ -224,11 +337,12 @@ end
 ---@param thread table a thread shell
 local function thread_label(thread)
   local project = store.projects[thread.projectId]
-  return ("%s %-12s %s%s%s  %s"):format(
+  return ("%s %-12s %s%s%s%s  %s"):format(
     STATUS_ICON[thread.status] or "·",
     project and project.title:sub(1, 12) or "?",
     thread.title,
     thread.branch and ("  [" .. thread.branch .. "]") or "",
+    thread.archived and "  (archived)" or "",
     env_tag(thread),
     util.ago(thread.updatedAt)
   )
@@ -289,24 +403,62 @@ function M.when_ready(fn)
   )
 end
 
+---@param thread table
+local function thread_item(thread)
+  return { label = thread_label(thread), value = thread.id, preview = thread_preview(thread) }
+end
+
 ---@param opts { archived: boolean? }?
 function M.threads(opts)
   opts = opts or {}
   M.when_ready(function()
-    local function show()
-      local items = {}
-      for _, thread in ipairs(store.list({ archived = opts.archived })) do
-        items[#items + 1] = { label = thread_label(thread), value = thread.id, preview = thread_preview(thread) }
-      end
-      if opts.archived and #items == 0 then
-        return vim.notify("t3code: no archived threads", vim.log.levels.INFO)
-      end
-      M.pick({ title = opts.archived and "T3 archived threads" or "T3 threads", items = items, on_select = open })
-    end
     if opts.archived then
-      return store.load_archived(show)
+      -- The archive is where you go looking for old threads, so it lists all of them, settled too.
+      return store.load_archived(function()
+        local items = vim.tbl_map(thread_item, store.list({ archived = true }))
+        if #items == 0 then
+          return vim.notify("t3code: no archived threads", vim.log.levels.INFO)
+        end
+        M.pick({ title = "T3 archived threads", items = items, on_select = open })
+      end)
     end
-    show()
+    local archive_loaded = false
+    -- Settled and archived threads stay out unless asked for, as the sidebar keeps them out of the
+    -- way. An archived thread shows with the archive whether or not it was settled first.
+    ---@param state t3code.PickState
+    local function build(state)
+      local threads = {}
+      for _, thread in ipairs(store.list()) do
+        if state.settled or thread.settledOverride ~= "settled" then
+          threads[#threads + 1] = thread
+        end
+      end
+      if state.archived then
+        vim.list_extend(threads, store.list({ archived = true }))
+        table.sort(threads, function(a, b)
+          return (a.updatedAt or "") > (b.updatedAt or "")
+        end)
+      end
+      return vim.tbl_map(thread_item, threads)
+    end
+    M.pick({
+      title = "T3 threads",
+      items = function(state, done)
+        if not state.archived or archive_loaded then
+          return build(state)
+        end
+        -- Read once per picker: turning the archive off and on again reuses what arrived.
+        store.load_archived(function()
+          archive_loaded = true
+          done(build(state))
+        end)
+      end,
+      toggles = {
+        { name = "settled", key = "s", label = "settled threads" },
+        { name = "archived", key = "a", label = "archived threads" },
+      },
+      on_select = open,
+    })
   end)
 end
 
