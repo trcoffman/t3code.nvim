@@ -2,12 +2,19 @@
 -- one stream per environment. Each record carries `_env`, the environment it lives in; ids are
 -- unique across environments, so lookups need no environment.
 local LOCAL = "local"
+local ARCHIVE_WAIT_MS = 5000
+
+--- Read by `load_archived`, not sent by the stream, so a fresh snapshot says nothing about it.
+local function from_archive(thread)
+  return thread._from_archive == true
+end
 
 local M = {
   projects = {},
   threads = {},
   synced = false,
   synced_envs = {},
+  archive_silent = {}, ---@type table<string, true> environments `load_archived` stopped asking
   listeners = {},
 }
 
@@ -21,9 +28,10 @@ function M.on_change(fn)
   M.listeners[#M.listeners + 1] = fn
 end
 
-local function drop_env(records, env)
+---@param keep (fun(record: table): boolean)|nil records to leave in place
+local function drop_env(records, env, keep)
   for id, record in pairs(records) do
-    if record._env == env then
+    if record._env == env and not (keep and keep(record)) then
       records[id] = nil
     end
   end
@@ -72,7 +80,7 @@ function M.apply(item, env)
     local partial = item.resolvedRepositoryIdentityRoots ~= nil
     if not partial then
       drop_env(M.projects, env)
-      drop_env(M.threads, env)
+      drop_env(M.threads, env, from_archive)
     end
     for _, project in ipairs(snapshot.projects or {}) do
       project._env = env
@@ -105,6 +113,81 @@ function M.apply(item, env)
     return
   end
   emit()
+end
+
+--- Fetches every environment's archived threads into the store. The shell stream never sends
+--- them: its snapshot's `archivedThreads` is always empty, and archiving a thread arrives as
+--- `thread.removed`. So, like the desktop app, the archive is read when someone asks for it.
+---@param cb fun() called once every environment has answered, or after ARCHIVE_WAIT_MS
+function M.load_archived(cb)
+  local t3 = require("t3code")
+  local environments = vim.tbl_filter(function(env)
+    return not M.archive_silent[env.id]
+  end, require("t3code.envs").list())
+  local waiting, finished = {}, false
+  local function finish()
+    if finished then
+      return
+    end
+    finished = true
+    -- Not asked again this session: an environment that never answers (a bridge may have
+    -- no such method; its shell snapshot carries its archive instead) would hold every load.
+    local silent = {}
+    for id, label in pairs(waiting) do
+      M.archive_silent[id] = true
+      silent[#silent + 1] = label
+    end
+    if #silent > 0 then
+      table.sort(silent)
+      vim.notify(
+        ("t3code: %s did not send its archive in %ds; not asking again this session"):format(table.concat(silent, ", "), ARCHIVE_WAIT_MS / 1000),
+        vim.log.levels.INFO
+      )
+    end
+    emit()
+    cb()
+  end
+  for _, env in ipairs(environments) do
+    waiting[env.id] = env.label
+  end
+  -- A request to an unreachable environment waits for it to reconnect; the rest should not.
+  vim.defer_fn(finish, ARCHIVE_WAIT_MS)
+  for _, env in ipairs(environments) do
+    t3.request("orchestration.getArchivedShellSnapshot", {}, function(err, snapshot)
+      waiting[env.id] = nil
+      M.archive_silent[env.id] = nil -- late is not never
+      if err then
+        vim.notify(("t3code: archived threads on %s: %s"):format(env.label, err.message), vim.log.levels.WARN)
+      else
+        -- Only fills gaps: a live project's record is fresher, and an archived project would
+        -- otherwise claim paths in `project_for_path`.
+        for _, project in ipairs(snapshot.projects or {}) do
+          if not M.projects[project.id] and not project.archivedAt then
+            project._env = env.id
+            M.projects[project.id] = project
+          end
+        end
+        for _, thread in ipairs(snapshot.threads or {}) do
+          local known = M.threads[thread.id]
+          -- An unarchive that raced this read has already put the live thread back.
+          if not (known and not known.archived) then
+            thread.archived = true
+            thread._from_archive = true
+            thread._env = env.id
+            M.threads[thread.id] = thread
+          end
+        end
+      end
+      if finished then
+        emit() -- arrived after the picker opened: the next one has it
+      elseif next(waiting) == nil then
+        finish()
+      end
+    end, env.id)
+  end
+  if next(waiting) == nil then
+    finish()
+  end
 end
 
 --- Subagents, side chats and delegated tasks live in their parent's panel, not in thread lists.

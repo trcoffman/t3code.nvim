@@ -144,4 +144,27 @@ store.reset("box")
 check("resetting an environment leaves the others", store.threads.rt2 == nil and store.threads.lt ~= nil)
 store.reset()
 
+-- The archive: the stream only removes a thread you archive; `load_archived` reads it back.
+do
+  local t3 = require("t3code")
+  local request, list = t3.request, envs.list
+  envs.list = function() return { { id = "local", label = "here" } } end
+  t3.request = function(method, _, cb)
+    assert(method == "orchestration.getArchivedShellSnapshot")
+    cb(nil, { projects = {}, threads = { { id = "gone", projectId = "lp", title = "Archived", updatedAt = "2026-05-03T00:00:00Z" } } })
+  end
+  store.apply({ kind = "snapshot", snapshot = { projects = {}, archivedThreads = {}, threads = { { id = "gone", projectId = "lp", title = "Archived" } } } })
+  store.apply({ kind = "thread.removed", location = "active", threadId = "gone" }) -- what archiving sends
+  check("archiving drops the thread from the live list", store.threads.gone == nil)
+  local loaded = false
+  store.load_archived(function() loaded = true end)
+  check("load_archived reads the archive", loaded and store.threads.gone and store.threads.gone.archived == true and #store.list({ archived = true }) == 1)
+  store.apply({ kind = "snapshot", snapshot = { projects = {}, archivedThreads = {}, threads = {} } })
+  check("a fresh snapshot keeps what the archive call loaded", store.threads.gone ~= nil)
+  store.apply({ kind = "thread.updated", location = "active", thread = { id = "gone", projectId = "lp", title = "Archived" } })
+  check("unarchiving makes it a live thread again", not store.threads.gone.archived and #store.list() == 1)
+  t3.request, envs.list = request, list
+  store.reset()
+end
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

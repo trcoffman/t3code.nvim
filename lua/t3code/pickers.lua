@@ -293,11 +293,20 @@ end
 function M.threads(opts)
   opts = opts or {}
   M.when_ready(function()
-    local items = {}
-    for _, thread in ipairs(store.list({ archived = opts.archived })) do
-      items[#items + 1] = { label = thread_label(thread), value = thread.id, preview = thread_preview(thread) }
+    local function show()
+      local items = {}
+      for _, thread in ipairs(store.list({ archived = opts.archived })) do
+        items[#items + 1] = { label = thread_label(thread), value = thread.id, preview = thread_preview(thread) }
+      end
+      if opts.archived and #items == 0 then
+        return vim.notify("t3code: no archived threads", vim.log.levels.INFO)
+      end
+      M.pick({ title = opts.archived and "T3 archived threads" or "T3 threads", items = items, on_select = open })
     end
-    M.pick({ title = opts.archived and "T3 archived threads" or "T3 threads", items = items, on_select = open })
+    if opts.archived then
+      return store.load_archived(show)
+    end
+    show()
   end)
 end
 
