@@ -188,7 +188,7 @@ returns to the sidebar. Opening a thread from a picker switches to the tab.
 
 The sidebar lists threads in the desktop app's sections: Pinned, Threads, Working (a run is under
 way and nothing waits on you), Snoozed, and Settled. `<CR>` or `l` on a section header opens it, `h` closes it (or, on a thread, jumps to its header); Snoozed and
-Settled start folded. Each thread takes two lines: the full title, then (when it needs an approval or answer) "needs you", its pull requests (`#123 #124`, coloured by open, merged, closed or draft, with `+N` past two), its project if you have more than one, and its age. `j` and `k` move between threads.
+Settled start folded. A section lists 15 threads; `<CR>` on "… N more" shows the rest, and "▴ show fewer" (or folding the section) goes back to 15. Each thread takes two lines: the full title, then (when it needs an approval or answer) "needs you", its pull requests (`#123 #124`, coloured by open, merged, closed or draft, with `+N` past two), its project if you have more than one, and its age. `j` and `k` move between threads.
 
 Sidebar: `<CR>` open or fold, `n` new thread in the project of the thread under the cursor, `w` the same but choose where it
 runs, `N` new thread for the current directory's project, `/` search, `R` redraw, `q` close the tab.

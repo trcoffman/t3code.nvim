@@ -230,6 +230,8 @@ local function render()
         end
         if #threads > shown then
           add(("    … %d more"):format(#threads - shown), { kind = "more", id = section.id }, { { 0, -1, "Comment" } })
+        elseif #threads > THREADS_PER_SECTION then
+          add("    ▴ show fewer", { kind = "fewer", id = section.id }, { { 0, -1, "Comment" } })
         end
       end
     end
@@ -291,6 +293,9 @@ local function set_keymaps(buf)
   end
   local function set_collapsed(id, collapsed)
     state.collapsed[id] = collapsed
+    if collapsed then
+      state.expanded_all[id] = nil -- reopening shows the first page again
+    end
     render()
   end
   local function activate()
@@ -305,6 +310,16 @@ local function set_keymaps(buf)
     elseif node.kind == "more" then
       state.expanded_all[node.id] = true
       render()
+    elseif node.kind == "fewer" then
+      state.expanded_all[node.id] = nil
+      render()
+      -- The row it was on is gone; land on the "… more" that replaced it.
+      for line, other in pairs(state.nodes) do
+        if other.kind == "more" and other.id == node.id then
+          vim.api.nvim_win_set_cursor(0, { line, 0 })
+          break
+        end
+      end
     end
   end
   -- As in a file tree: `l` opens a closed section (then steps into it) or a thread, `h` closes the
