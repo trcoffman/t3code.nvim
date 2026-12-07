@@ -7,10 +7,15 @@ The server on this machine is found on its own, over loopback; a build that refu
 still accepts it. Other machines are added as [remote environments](#remote-environments), and
 their threads appear beside the local ones.
 
+> **Built for a fork.** This plugin is tailored to [trcoffman/t3code](https://github.com/trcoffman/t3code),
+> a fork of T3 Code that adds Jujutsu (jj) support: threads that follow a jj revset, and worktrees that
+> become jj workspaces. The [Jujutsu](#jujutsu) features depend on it. It has not been tested against an
+> unmodified T3 Code server.
+
 ## Requirements
 
 - Neovim 0.10 or newer
-- A running T3 Code server (the desktop app, or `t3`)
+- A running T3 Code server (the desktop app, or `t3`), from the fork above for the jj features
 - `t3` on your `PATH`, or a `token` or `token_cmd` in `setup`, to sign in
 
 Optional:
@@ -218,7 +223,7 @@ selection (or current line) quoted with its file and line range.
 
 ## Jujutsu
 
-A thread can follow a jj revset instead of a git branch. `:T3Revset` sets it and the plugin
+This needs the jj support in the [fork](https://github.com/trcoffman/t3code) of T3 Code. A thread can follow a jj revset instead of a git branch. `:T3Revset` sets it and the plugin
 resolves it with `jj` for `:T3Diff`. In a colocated jj repository, jj commit ids are git ids, so
 the diff reads the same checkpoints the desktop app does. New threads that ask for a worktree
 become jj workspaces on the server.
