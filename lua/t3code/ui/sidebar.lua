@@ -192,18 +192,21 @@ local function render()
           if thread.pendingRuntimeRequest ~= nil then
             segments[#segments + 1] = { "needs you", "DiagnosticWarn" }
           end
-          local prs = require("t3code.github").links(thread)
+          local forge = require("t3code.forge")
+          local prs = forge.links(thread)
           if #prs > 0 then
+            -- GitHub pull requests read " #12", GitLab merge requests "󰮠 !12".
             local text = {}
             for i = 1, math.min(#prs, 2) do
-              text[#text + 1] = "#" .. prs[i].number
+              text[#text + 1] = forge.ref(prs[i])
             end
             if #prs > 2 then
               text[#text + 1] = ("+%d"):format(#prs - 2)
             end
+            local icon = forge.kind(prs[1]) == "gitlab" and forge.GITLAB_ICON or ""
             local snapshot = prs[1].snapshot
             local state = snapshot and (snapshot.isDraft and "draft" or snapshot.state)
-            segments[#segments + 1] = { " " .. table.concat(text, " "), PR_HL[state] or "Comment" }
+            segments[#segments + 1] = { icon .. " " .. table.concat(text, " "), PR_HL[state] or "Comment" }
           end
           if not store.is_local(thread) then
             segments[#segments + 1] = { require("t3code.envs").label(thread._env), "Special" }
@@ -381,9 +384,9 @@ local function set_keymaps(buf)
   map("gp", function()
     local node = node_at_cursor()
     if node and node.kind == "thread" then
-      require("t3code.github").open_pr(node.id)
+      require("t3code.forge").open_pr(node.id)
     end
-  end, "open the thread's pull request in octo.nvim")
+  end, "open the thread's pull/merge request (octo.nvim / gitlab.nvim)")
   require("t3code.organize").map(buf, function()
     local node = node_at_cursor()
     return node and node.kind == "thread" and node.id or nil

@@ -24,7 +24,8 @@ Optional:
 | ------ | -------- |
 | [diffview.nvim](https://github.com/sindrets/diffview.nvim) | `:T3Diff`, a thread's changes by checkpoint |
 | [snacks.nvim](https://github.com/folke/snacks.nvim) or [fzf-lua](https://github.com/ibhagwan/fzf-lua) | Thread, project, and search pickers. Falls back to `vim.ui.select` |
-| [octo.nvim](https://github.com/pwntester/octo.nvim) | `:T3PR`, a thread's pull request |
+| [octo.nvim](https://github.com/pwntester/octo.nvim) | `:T3PR`, a thread's GitHub pull request |
+| [gitlab.nvim](https://github.com/harrisoncramer/gitlab.nvim) | `:T3PR`, a thread's GitLab merge request. Needs a build with `open_merge_request` (see below) |
 
 ## Install
 
@@ -103,6 +104,21 @@ LAN or tailnet address. A remote thread's files are not on this machine, so what
 unavailable for it: opening files and `gf`, diffview, jj revsets, and running project actions. `:T3Diff`
 shows a run's patch from the server instead.
 
+## Pull and merge requests
+
+A thread's links to GitHub pull requests show as ` #12` in the sidebar and `󰊤  PR #12` in the
+thread panel; GitLab merge requests (a host with `gitlab` in its name, or a `/-/merge_requests/`
+URL) as `󰮠 !12` and `󰮠  MR !12`. `gp`, `:T3PR`, and the panel's rows open them: a pull request in
+octo.nvim, a merge request in gitlab.nvim.
+
+gitlab.nvim reviews the merge request against the thread's checkout without checking out its
+branch, so the checkout must be on this machine; a jj checkout's detached HEAD is fine. That needs
+`require("gitlab").open_merge_request({ iid = … })`, which the
+[trcoffman/gitlab.nvim](https://github.com/trcoffman/gitlab.nvim) fork adds; without it, or for a
+remote thread, the merge request opens in the browser. gitlab.nvim holds one merge request at a
+time, and once it is loaded its own commands (summary, discussions, approve, pipeline, merge) act on
+it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitlab.nvim's reviewer.
+
 ## Commands
 
 | Command | Does |
@@ -116,13 +132,13 @@ shows a run's patch from the server instead.
 | `:T3Interrupt` | Interrupt the open thread's run |
 | `:T3Diff` | Pick which of the thread's changes to review in diffview |
 | `:T3Revset [revset]` | Pick the thread's jj revset, or set the one given |
-| `:T3PR` | Open the thread's pull request in octo.nvim, in a new tab rooted at the thread's checkout |
+| `:T3PR[!]` | Open the thread's pull request in octo.nvim, or its merge request in gitlab.nvim (`!`: in gitlab.nvim's reviewer), in a new tab rooted at the thread's checkout |
 | `:T3EnvAdd <link> [name]` | Add a remote environment from a pairing link |
 | `:T3Envs` | List the environments; reconnect or forget one |
 | `:T3Restart` | Drop the connection; the next command reconnects |
 
 Thread buffer: `i` or `<CR>` write a message (`<C-s>` sends), `<C-c>` interrupt, `a` / `A` / `d`
-accept, accept for the session, or decline a pending request, `gp` pull request, `gr` jj revset, `gu` up to the parent thread (a subagent's, or the one a fork came from),
+accept, accept for the session, or decline a pending request, `gp` pull or merge request, `gr` jj revset, `gu` up to the parent thread (a subagent's, or the one a fork came from),
 `r` refresh, `q` back to the sidebar.
 
 Like the desktop composer, the winbar and the box under the transcript show the model, the

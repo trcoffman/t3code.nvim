@@ -1,32 +1,16 @@
--- GitHub is octo.nvim's job. This only finds the pull requests a thread is linked to and hands
--- one to octo; with octo missing it opens the URL in the browser.
+-- GitHub is octo.nvim's job. This hands a thread's pull request to octo; with octo missing it opens
+-- the URL in the browser. Finding a thread's links and telling GitHub from GitLab is t3code.forge.
 local store = require("t3code.store")
 
 local M = {}
 
---- The thread's pull requests, newest link last. A thread can have several: one it opened, one an
---- agent linked, the layers of a stack.
----@param thread table
----@return table[] links { repository, number, url, snapshot? }
-function M.links(thread)
-  local out, seen = {}, {}
-  for _, link in ipairs(thread.pullRequests or {}) do
-    -- A dismissed stack member stays in the list only so a sync does not add it back.
-    if not seen[link.url] and link.source ~= "stack-dismissed" then
-      seen[link.url] = true
-      out[#out + 1] = link
-    end
-  end
-  local legacy = thread.linkedPullRequest
-  if legacy and not seen[legacy.url] then
-    out[#out + 1] = legacy
-  end
-  return out
-end
-
 --- Opens the pull request in a tab of its own, in the thread's checkout so octo's checkout and review
 --- commands run against the right repository.
 function M.open_link(link, thread)
+  if not link.repository then
+    -- The branch's own pull request, from the VCS status, carries only its number and URL.
+    return vim.ui.open(link.url)
+  end
   local ok, uri = pcall(function()
     return require("octo.uri").get_pull_request_uri(link.number, link.repository)
   end)
@@ -42,21 +26,13 @@ function M.open_link(link, thread)
   vim.ui.open(link.url)
 end
 
----@param thread_id string
+-- Kept for configurations that call these directly; they cover GitLab merge requests too.
+function M.links(thread)
+  return require("t3code.forge").links(thread)
+end
+
 function M.open_pr(thread_id)
-  local thread = store.threads[thread_id]
-  local found = thread and M.links(thread) or {}
-  if #found == 0 then
-    return vim.notify("t3code: this thread has no linked pull request", vim.log.levels.INFO)
-  end
-  if #found == 1 then
-    return M.open_link(found[1], thread)
-  end
-  local items = {}
-  for _, link in ipairs(found) do
-    items[#items + 1] = { label = ("%s#%d"):format(link.repository, link.number), value = link }
-  end
-  require("t3code.pickers").pick({ title = "Pull requests", items = items, on_select = function(link) M.open_link(link, thread) end })
+  return require("t3code.forge").open_pr(thread_id)
 end
 
 return M

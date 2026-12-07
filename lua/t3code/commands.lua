@@ -35,6 +35,10 @@ local function commands()
   local function jj_capable(id, thread)
     return id ~= nil and thread ~= nil
   end
+  local function has_gitlab_mr(id, thread)
+    local forge = require("t3code.forge")
+    return id ~= nil and thread ~= nil and vim.iter(forge.links(thread)):any(function(link) return forge.kind(link) == "gitlab" end)
+  end
 
   return {
     { id = "threads", label = "Threads: open…", run = function() t3.threads() end },
@@ -100,7 +104,10 @@ local function commands()
     end },
     { id = "history", label = "Changes: file history", when = has_thread, run = function() require("t3code.diff").history(thread_ui().current_thread_id()) end },
     { id = "revset", label = "Revset: choose…", when = jj_capable, run = function() require("t3code.jj").choose_revset(thread_ui().current_thread_id()) end },
-    { id = "pr", label = "Pull request: open in octo.nvim", when = has_thread, run = function() require("t3code.github").open_pr(thread_ui().current_thread_id()) end },
+    { id = "pr", label = "Pull/merge request: open (octo.nvim / gitlab.nvim)", when = has_thread, run = function() require("t3code.forge").open_pr(thread_ui().current_thread_id()) end },
+    { id = "mr-review", label = "Merge request: review in gitlab.nvim", when = has_gitlab_mr, run = function()
+      require("t3code.forge").open_pr(thread_ui().current_thread_id(), { review = true })
+    end },
     { id = "panel", label = "Thread panel: show or hide", when = has_thread, run = function() require("t3code.ui.layout").toggle_context() end },
 
     { id = "restart", label = "Connection: restart", run = function() t3.stop() end },

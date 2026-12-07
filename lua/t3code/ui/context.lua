@@ -121,7 +121,7 @@ local function pick_script()
   require("t3code.pickers").pick({ title = "Actions", items = items, on_select = run_script })
 end
 
---- Commit, push, and open a pull request, as the desktop button does. Outward-facing, so it asks.
+--- Commit, push, and open a pull (or merge) request, as the desktop button does. Outward-facing, so it asks.
 local function push_and_create_pr()
   local cwd = server_cwd()
   local thread = thread_id and store.threads[thread_id]
@@ -129,7 +129,8 @@ local function push_and_create_pr()
     return
   end
   local branch = status and status.refName or "this checkout"
-  if vim.fn.confirm(("Commit, push %s, and create a pull request?"):format(branch), "&Yes\n&No", 2) ~= 1 then
+  local noun = require("t3code.forge").status_kind(status) == "gitlab" and "merge request" or "pull request"
+  if vim.fn.confirm(("Commit, push %s, and create a %s?"):format(branch, noun), "&Yes\n&No", 2) ~= 1 then
     return
   end
   local util = require("t3code.util")
@@ -168,12 +169,9 @@ local function push_and_create_pr()
   })
 end
 
---- Opens one of the thread's pull requests: in octo when the link names its repository, else the browser.
+--- Opens one of the thread's pull or merge requests: in octo.nvim or gitlab.nvim, else the browser.
 local function open_pr(link)
-  if link.repository and pcall(require, "octo") then
-    return require("t3code.github").open_link(link, store.threads[thread_id])
-  end
-  vim.ui.open(link.url)
+  require("t3code.forge").open_link(link, store.threads[thread_id])
 end
 
 local function render()
@@ -253,8 +251,9 @@ local function render()
     if status and status.aheadCount and status.aheadCount > 0 then
       add(("     ↑%d ahead"):format(status.aheadCount), "Comment")
     end
-    -- The thread's linked pull requests, plus the branch's own when it is not among them.
-    local prs = require("t3code.github").links(thread)
+    -- The thread's linked pull and merge requests, plus the branch's own when it is not among them.
+    local forge = require("t3code.forge")
+    local prs = forge.links(thread)
     local branch_pr = status and status.pr
     if branch_pr and not vim.iter(prs):any(function(link) return link.number == branch_pr.number end) then
       prs[#prs + 1] = { number = branch_pr.number, url = branch_pr.url, snapshot = { state = branch_pr.state } }
@@ -262,7 +261,8 @@ local function render()
     for _, link in ipairs(prs) do
       local snapshot = link.snapshot
       local state = snapshot and (snapshot.isDraft and "draft" or snapshot.state) or ""
-      add(spread(("  󰊤  PR #%d"):format(link.number), state), "Function", function()
+      local kind = forge.kind(link)
+      add(spread(("  %s  %s %s"):format(forge.icon(kind), forge.noun(kind), forge.ref(link)), state), "Function", function()
         open_pr(link)
       end)
       if snapshot and snapshot.title then
@@ -277,7 +277,8 @@ local function render()
       end
     end
     if #prs == 0 then
-      add("  󰊤  Push & create PR", nil, push_and_create_pr)
+      local kind = forge.status_kind(status)
+      add(("  %s  Push & create %s"):format(forge.icon(kind), forge.noun(kind)), nil, push_and_create_pr)
     end
 
     local tree = status and status.workingTree

@@ -22,6 +22,8 @@ function M.check()
   for _, dep in ipairs({
     { "diffview", "diffview.nvim", "required for :T3Diff" },
     { "snacks", "snacks.nvim", "picker (optional)" },
+    { "octo", "octo.nvim", "GitHub pull requests (optional)" },
+    { "gitlab", "gitlab.nvim", "GitLab merge requests (optional)" },
     { "fzf-lua", "fzf-lua", "picker (optional)" },
   }) do
     if pcall(require, dep[1]) then

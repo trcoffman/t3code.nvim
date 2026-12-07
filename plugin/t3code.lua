@@ -21,11 +21,12 @@ local commands = {
     desc = "Pick the open thread's jj revset, or set the one given",
   },
   T3PR = {
-    fn = function()
+    fn = function(args)
       local id = require("t3code.ui.thread").current_thread_id()
-      if id then require("t3code.github").open_pr(id) end
+      if id then require("t3code.forge").open_pr(id, { review = args.bang }) end
     end,
-    desc = "Open the thread's pull request in octo.nvim",
+    bang = true,
+    desc = "Open the thread's pull request (octo.nvim) or merge request (gitlab.nvim; ! opens the reviewer)",
   },
   T3Commands = { fn = function() require("t3code.commands").open() end, desc = "Command palette for T3 Code" },
   T3Threads = { fn = function() t3().threads() end, desc = "Pick a T3 Code thread" },
@@ -71,5 +72,5 @@ local commands = {
 }
 
 for name, spec in pairs(commands) do
-  vim.api.nvim_create_user_command(name, spec.fn, { nargs = spec.nargs or 0, desc = spec.desc })
+  vim.api.nvim_create_user_command(name, spec.fn, { nargs = spec.nargs or 0, bang = spec.bang, desc = spec.desc })
 end

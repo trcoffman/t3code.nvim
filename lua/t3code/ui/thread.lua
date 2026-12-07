@@ -595,8 +595,8 @@ local function set_keymaps(view)
     return view.thread_id
   end)
   map("gp", function()
-    require("t3code.github").open_pr(view.thread_id)
-  end, "open the linked pull request in octo.nvim")
+    require("t3code.forge").open_pr(view.thread_id)
+  end, "open the linked pull/merge request (octo.nvim / gitlab.nvim)")
   map("gu", function()
     local thread = store.threads[view.thread_id]
     local parent = thread and thread.lineage and thread.lineage.parentThreadId
