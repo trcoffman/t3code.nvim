@@ -813,12 +813,9 @@ function M.projection(thread_id)
   return view and view.projection
 end
 
---- Starts a thread: the given project, else the one containing the cwd, else ask.
---- Then choose where it runs and write the prompt.
----@param project table|nil
----@param opts { ask: boolean?, pick: boolean? }?  ask: choose where the thread runs even when the project says;
---- pick: choose the project from the picker even when one is given or the cwd is in one
-function M.new(project, opts)
+--- Starts a thread in stages: pick the project, then where it runs, then write the prompt.
+---@param project table|nil listed first in the project picker; default: the one containing the cwd
+function M.new(project)
   local pickers = require("t3code.pickers")
   local function start(chosen)
     local t3 = require("t3code")
@@ -842,17 +839,10 @@ function M.new(project, opts)
           end, chosen._env)
         end,
       })
-    end, opts)
+    end)
   end
   pickers.when_ready(function()
-    if opts and opts.pick then
-      return pickers.projects(start)
-    end
-    project = project or store.project_for_path(vim.fn.getcwd())
-    if project then
-      return start(project)
-    end
-    pickers.projects(start)
+    pickers.projects(start, project or store.project_for_path(vim.fn.getcwd()))
   end)
 end
 

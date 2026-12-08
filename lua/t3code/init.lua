@@ -5,7 +5,6 @@
 ---@field token_cmd string[]|nil  command that prints a bearer token
 ---@field picker "auto"|"snacks"|"fzf-lua"|"select"
 ---@field model { instanceId: string, model: string }|nil model for new threads; default: the project's, else the latest thread's
----@field workspace "project"|"ask"|"root"|"worktree" where a new thread runs; "project" follows the project's own setting
 ---@field context boolean|nil show the thread panel (host, branch, PR, changes) at the right; default true
 ---@field image_size { width: integer, height: integer }|nil largest an attached image is drawn, in cells; default 40x12
 ---@field runtime_mode "approval-required"|"auto-accept-edits"|"auto"|"full-access" new threads
@@ -22,7 +21,6 @@ local M = {}
 ---@type t3code.Config
 M.config = {
   picker = "auto",
-  workspace = "project",
   -- Not the server's own default (full-access): a thread started from an editor should ask first.
   runtime_mode = "approval-required",
 }
@@ -399,8 +397,10 @@ function M.search(query)
   require("t3code.pickers").search(query)
 end
 
-function M.new_thread(project, opts)
-  require("t3code.ui.thread").new(project, opts)
+--- Pick the project (`project` first, else the cwd's), then where the thread runs, then write the prompt.
+---@param project table|nil
+function M.new_thread(project)
+  require("t3code.ui.thread").new(project)
 end
 
 function M.sidebar()

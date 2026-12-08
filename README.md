@@ -59,7 +59,6 @@ require("t3code").setup({
                               -- default: the project's, else what its latest thread used
   image_size = { width = 40, height = 12 }, -- how large sent images are drawn, in cells
   context = true,             -- the thread panel at the right edge (needs 120+ columns)
-  workspace = "project",      -- where a new thread runs: "project" (the project's own setting) | "ask" | "root" | "worktree"
   runtime_mode = "approval-required", -- "approval-required" | "auto-accept-edits" | "auto" | "full-access"
 })
 ```
@@ -127,7 +126,7 @@ it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitla
 | `:T3Sidebar` | Open the T3 Code tab (sidebar plus one content window); again from inside it closes it |
 | `:T3Threads` / `:T3Archived` | Pick a thread. Settled and archived threads are hidden; `alt-s` and `alt-a` show them (`s` and `a` badges in the snacks title). `:T3Archived` lists only archived threads. The archive is read from each environment when asked for (the live stream doesn't carry it); one that doesn't answer in 5s is skipped for the session |
 | `:T3Search [text]` | Search every thread's messages, live, on the server |
-| `:T3New[!]` | Start a thread in the current directory's project, or pick one if it isn't in any (`!`: always pick the project) |
+| `:T3New` | Start a thread: pick the project (the current directory's is listed first), then where it runs (see [New threads](#new-threads)), then write the prompt |
 | `:T3Send [text]` | Message the open thread; no text opens a compose buffer |
 | `:T3Interrupt` | Interrupt the open thread's run |
 | `:T3Diff` | Pick which of the thread's changes to review in diffview |
@@ -190,16 +189,27 @@ The sidebar lists threads in the desktop app's sections: Pinned, Threads, Workin
 way and nothing waits on you), Snoozed, and Settled. `<CR>` or `l` on a section header opens it, `h` closes it (or, on a thread, jumps to its header); Snoozed and
 Settled start folded. A section lists 15 threads; `<CR>` on "… N more" shows the rest, and "▴ show fewer" (or folding the section) goes back to 15. Each thread takes two lines: the full title, then (when it needs an approval or answer) "needs you", its pull requests (`#123 #124`, coloured by open, merged, closed or draft, with `+N` past two), its project if you have more than one, and its age. `j` and `k` move between threads.
 
-Sidebar: `<CR>` open or fold, `n` new thread in the project of the thread under the cursor, `w` the same but choose where it
-runs, `N` new thread for the current directory's project, `/` search, `fp` filter by project, `fe` filter by environment,
+Sidebar: `<CR>` open or fold, `n` new thread (the project of the thread under the cursor is listed first), `/` search, `fp` filter by project, `fe` filter by environment,
 `F` clear the filters, `R` redraw, `q` close the tab.
 
 Filters: `fp` and `fe` open a checklist of projects or environments, each with its thread count. Every tick applies at
 once, so the sidebar behind the picker follows; "Done" closes it, "Show all" clears that filter. Nothing ticked lists
 everything. The project list offers only projects in the environments you've ticked. While a filter is on, the header
 reads "Showing one, two · @vps" (`<CR>` on it reopens the project checklist), section counts cover only what's shown,
-and a project or environment tag that every row would share is dropped. Filtered to one project, `n` and `w` start a
-thread there from any row. Filters last until Neovim exits.
+and a project or environment tag that every row would share is dropped. Filtered to one project, `n` lists that project
+first from any row. Filters last until Neovim exits.
+
+## New threads
+
+`:T3New`, the palette's "New thread…" and the sidebar's `n` all go through the same three steps:
+
+1. **Project.** The project you're in (the current directory's, or in the sidebar the one under the
+   cursor) is listed first, so `<CR>` takes it.
+2. **Where it runs.** This checkout, a new jj workspace or git worktree from the default branch, a new
+   one from another bookmark or commit you pick or type, or an existing one. The project's own default
+   (the desktop app's "new threads run in" setting) is listed first. A project that isn't a repository
+   skips this step.
+3. **The prompt.** The composer opens; sending it starts the thread.
 
 ## Questions and the tab's directory
 
@@ -241,7 +251,7 @@ keys = {
 }
 ```
 
-Ids: `palette threads search archived new new-ask sidebar filter-projects filter-envs filter-clear write stop model access plan diff diff-all history
+Ids: `palette threads search archived new sidebar filter-projects filter-envs filter-clear write stop model access plan diff diff-all history
 revset pr panel restart`. Thread actions need an open thread. `send_context` opens the composer with the
 selection (or current line) quoted with its file and line range.
 

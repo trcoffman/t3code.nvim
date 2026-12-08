@@ -499,19 +499,28 @@ function M.search(query)
   end)
 end
 
---- Projects, for choosing where a new thread goes.
+--- Projects, for choosing where a new thread goes. `suggested` is listed first, so <CR> takes it.
 ---@param on_select fun(project: table)
-function M.projects(on_select)
+---@param suggested table|nil
+function M.projects(on_select, suggested)
   M.when_ready(function()
-    local items = {}
+    local items, first = {}, nil
     for _, project in pairs(store.projects) do
       if not project.archivedAt then
-        items[#items + 1] = { label = ("%s%s  %s"):format(project.title, env_tag(project), project.workspaceRoot), value = project }
+        local item = { label = ("%s%s  %s"):format(project.title, env_tag(project), project.workspaceRoot), value = project }
+        if suggested and project.id == suggested.id and project._env == suggested._env then
+          first = item
+        else
+          items[#items + 1] = item
+        end
       end
     end
     table.sort(items, function(a, b)
       return a.label < b.label
     end)
+    if first then
+      table.insert(items, 1, first)
+    end
     M.pick({ title = "T3 project", items = items, on_select = on_select })
   end)
 end

@@ -101,7 +101,7 @@ local function home()
   vim.bo[home_buf].swapfile = false
   vim.api.nvim_buf_set_lines(home_buf, 0, -1, false, {
     "",
-    "  <CR> or l open · h close · n new thread · w new thread, choose where it runs",
+    "  <CR> or l open · h close · n new thread",
     "  / search · q close this tab",
   })
   vim.bo[home_buf].modifiable = false

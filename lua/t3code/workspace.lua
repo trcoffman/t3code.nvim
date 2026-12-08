@@ -39,19 +39,12 @@ function M.choose_base(refs, cb)
   })
 end
 
+--- The second stage of starting a thread: where it runs. The project's own default
+--- (`defaultThreadEnvMode`) comes first, so <CR> takes it.
 ---@param project table
 ---@param cb fun(strategy: table)
----@param opts { ask: boolean? }?
-function M.choose(project, cb, opts)
-  local mode = opts and opts.ask and "ask" or require("t3code").config.workspace
-  if mode == "project" then
-    mode = project.defaultThreadEnvMode == "worktree" and "worktree" or "root"
-  end
+function M.choose(project, cb)
   local root_strategy = { type = "root" }
-  if mode == "root" then
-    return cb(root_strategy)
-  end
-
   require("t3code").request("vcs.listRefs", { cwd = project.workspaceRoot, refKind = "local", limit = 100 }, function(err, result)
     -- Not a repository, or the server cannot read it: the checkout is the only place to run.
     if err or not result.isRepo then
@@ -59,41 +52,31 @@ function M.choose(project, cb, opts)
     end
     -- The repository is on the project's own machine: only a local one can be looked at here.
     local jj = require("t3code.store").is_local(project) and M.is_jj(project.workspaceRoot)
+    local noun = jj and "jj workspace" or "git worktree"
     local refs = result.refs
-    local default_ref, items = nil, {
-      { label = "This checkout  (" .. project.workspaceRoot .. ")", value = root_strategy },
-    }
-    for _, ref in ipairs(result.refs) do
+    local default_ref, existing = nil, {}
+    for _, ref in ipairs(refs) do
       if ref.isDefault or (not default_ref and ref.current) then
         default_ref = ref
       end
       if ref.worktreePath and ref.worktreePath ~= project.workspaceRoot then
-        items[#items + 1] = {
+        existing[#existing + 1] = {
           label = ("Existing %s  %s  (%s)"):format(jj and "workspace" or "worktree", ref.name, ref.worktreePath),
           value = { type = "existing_worktree", worktreePath = ref.worktreePath, branch = ref.name },
         }
       end
     end
-    local noun = jj and "jj workspace" or "git worktree"
-    if default_ref then
-      table.insert(items, 2, {
-        label = ("New %s from %s"):format(noun, default_ref.name),
-        value = { type = "worktree", baseRef = default_ref.name },
-      })
+    local checkout = { label = "This checkout  (" .. project.workspaceRoot .. ")", value = root_strategy }
+    local fresh = default_ref
+      and { label = ("New %s from %s"):format(noun, default_ref.name), value = { type = "worktree", baseRef = default_ref.name } }
+    local items = {}
+    if fresh and project.defaultThreadEnvMode == "worktree" then
+      vim.list_extend(items, { fresh, checkout })
+    else
+      vim.list_extend(items, { checkout, fresh })
     end
-    if mode == "ask" then
-      -- Which base is only asked when the user asked where the thread runs.
-      table.insert(items, default_ref and 3 or 2, {
-        label = ("New %s from another bookmark or commit…"):format(noun),
-        value = M.CHOOSE_BASE,
-      })
-    end
-    if mode == "worktree" and default_ref then
-      return cb(items[2].value)
-    end
-    if #items == 1 then
-      return cb(root_strategy)
-    end
+    items[#items + 1] = { label = ("New %s from another bookmark or commit…"):format(noun), value = M.CHOOSE_BASE }
+    vim.list_extend(items, existing)
     require("t3code.pickers").pick({
       title = "Run the thread in",
       items = items,

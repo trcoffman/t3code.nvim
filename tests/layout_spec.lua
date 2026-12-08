@@ -152,4 +152,51 @@ vim.api.nvim_exec_autocmds("WinResized", {})
 t3.open("A")
 check(vim.api.nvim_win_get_width(sidebar_win()) == 50, "the layout keeps the width the user chose")
 
+-- New threads: pick the project (the suggested one first), then where it runs (the project's
+-- default first), then the composer opens.
+do
+  local thread_ui = require("t3code.ui.thread")
+  local request, compose, pick, when_ready = t3.request, thread_ui.compose, pickers.pick, pickers.when_ready
+  pickers.when_ready = function(fn) fn() end -- the stubbed client never syncs
+  local seen, composed = {}, nil
+  t3.request = function(method, _, cb)
+    if method ~= "vcs.listRefs" then return request(method, _, cb) end
+    cb(nil, { isRepo = true, refs = {
+      { name = "main", isDefault = true },
+      { name = "feat", worktreePath = "/elsewhere/feat" },
+    } })
+  end
+  thread_ui.compose = function(opts) composed = opts end
+  local answers = {}
+  pickers.pick = function(opts)
+    seen[#seen + 1] = { title = opts.title, first = opts.items[1].label, labels = vim.tbl_map(function(i) return i.label end, opts.items) }
+    return opts.on_select(opts.items[table.remove(answers, 1) or 1].value)
+  end
+  local launched
+  local launch = t3.launch
+  t3.launch = function(project, _, _, strategy) launched = { project = project, strategy = strategy } end
+
+  store.projects.p2.defaultThreadEnvMode = nil
+  thread_ui.new(store.projects.p2)
+  check(seen[1] and seen[1].title == "T3 project" and seen[1].first:find("^two") ~= nil, "the suggested project is listed first: " .. vim.inspect(seen[1]))
+  check(seen[2] and seen[2].title == "Run the thread in" and seen[2].first:find("^This checkout") ~= nil, "then where it runs, the checkout first by default: " .. vim.inspect(seen[2]))
+  local labels = table.concat(seen[2] and seen[2].labels or {}, "\n")
+  check(labels:find("New git worktree from main", 1, true) and labels:find("another bookmark", 1, true) and labels:find("/elsewhere/feat", 1, true),
+    "every workspace choice is offered:\n" .. labels)
+  check(composed and composed.title == "New thread in two", "then the composer opens")
+  composed.on_send("hi", {})
+  check(launched and launched.project.id == "p2" and launched.strategy.type == "root", "and sending starts it in the chosen place")
+
+  seen, composed, launched = {}, nil, nil
+  store.projects.p2.defaultThreadEnvMode = "worktree"
+  answers = { 1, 1 }
+  thread_ui.new(store.projects.p2)
+  check(seen[2] and seen[2].first:find("^New git worktree from main") ~= nil, "a project that defaults to worktrees lists a new one first")
+  composed.on_send("hi", {})
+  check(launched and launched.strategy.type == "worktree" and launched.strategy.baseRef == "main", "and <CR> takes it")
+  store.projects.p2.defaultThreadEnvMode = nil
+
+  t3.request, thread_ui.compose, pickers.pick, t3.launch, pickers.when_ready = request, compose, pick, launch, when_ready
+end
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

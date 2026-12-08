@@ -6,7 +6,7 @@ vim.opt.rtp:prepend(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":h:
 dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":h:h") .. "/plugin/t3code.lua")
 local t3 = require("t3code")
 local store = require("t3code.store")
-t3.setup({ origin = vim.env.T3_TEST_ORIGIN, token = vim.env.T3_TEST_TOKEN, workspace = "root" })
+t3.setup({ origin = vim.env.T3_TEST_ORIGIN, token = vim.env.T3_TEST_TOKEN })
 
 local failed = false
 local function check(ok, msg)
