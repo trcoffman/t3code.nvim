@@ -103,6 +103,7 @@ local function home()
     "",
     "  <CR> or l open · h close · n new thread",
     "  / search · q close this tab",
+    "  Click a thread to open it; right-click for more.",
   })
   vim.bo[home_buf].modifiable = false
   return home_buf

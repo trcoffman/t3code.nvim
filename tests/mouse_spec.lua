@@ -1,0 +1,186 @@
+-- Mouse support, with real mouse events: this script starts a headless Neovim server, loads the
+-- plugin there with the client stubbed, and clicks at the screen positions rows are drawn at.
+--   nvim --headless -u NONE -l tests/mouse_spec.lua
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+
+local failures = 0
+local function check(ok, msg) print((ok and "ok   " or "FAIL ") .. msg) if not ok then failures = failures + 1 end end
+
+local sock = vim.fn.tempname()
+-- No real server: an empty data directory, an unreachable origin, and `connect` stubbed below.
+local job = vim.fn.jobstart({ "nvim", "--headless", "-u", "NONE", "-i", "NONE", "-n", "--listen", sock }, {
+  env = { T3CODE_HOME = vim.fn.tempname(), T3CODE_ORIGIN = "http://127.0.0.1:9", T3CODE_TOKEN = "none" },
+})
+assert(vim.wait(5000, function() return vim.uv.fs_stat(sock) ~= nil end), "the server did not start")
+local ch = vim.fn.sockconnect("pipe", sock, { rpc = true })
+
+---@param code string Lua run in the server; `...` are `args`
+local function lua(code, ...)
+  return vim.rpcrequest(ch, "nvim_exec_lua", code, { ... })
+end
+local function settle(ms)
+  vim.wait(ms or 150)
+  vim.rpcrequest(ch, "nvim_eval", "1")
+end
+
+lua([[
+  local root = ...
+  vim.o.columns, vim.o.lines = 160, 40
+  vim.opt.rtp:prepend(root)
+  dofile(root .. "/plugin/t3code.lua")
+  local t3 = require("t3code")
+  _G.calls = {}
+  local function record(name) return function(...) _G.calls[#_G.calls + 1] = { name, ... } end end
+  t3.client = function()
+    return { status = "connected", stream = function(_, _, _, handlers) _G.on_item = handlers.on_item return { cancel = function() end } end }
+  end
+  t3.connect = function() return t3.client() end
+  t3.request = function(_, _, cb) cb({ message = "stubbed" }) end
+  t3.diff, t3.respond, t3.dispatch = record("diff"), record("respond"), record("dispatch")
+  require("t3code.util").open_file = record("open_file")
+  require("t3code.settings").pick_model = record("pick_model")
+  local store = require("t3code.store")
+  store.synced = true
+  store.projects.p1 = { id = "p1", title = "one", workspaceRoot = root }
+  store.threads.A = { id = "A", projectId = "p1", title = "Alpha", status = "idle", updatedAt = "2026-12-01T00:00:00Z" }
+  store.threads.B = { id = "B", projectId = "p1", title = "Bravo", status = "idle", updatedAt = "2026-11-01T00:00:00Z" }
+  store.threads.C = { id = "C", projectId = "p1", title = "Child", status = "idle", lineage = { parentThreadId = "A" } }
+  vim.cmd("T3Sidebar")
+
+  --- The 0-based grid position of byte `col` on line `lnum` of the window showing `buf`, else of
+  --- the first line in it matching `pattern`.
+  function _G.where(buf, pattern, col)
+    local win = vim.fn.bufwinid(buf)
+    for lnum, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+      local at = line:find(pattern)
+      if at then
+        local pos = vim.fn.screenpos(win, lnum, col or at)
+        return { pos.row - 1, pos.col - 1 }
+      end
+    end
+  end
+  --- The grid position of `text` in the winbar of the window showing `buf`.
+  function _G.winbar_at(buf, text)
+    local win = vim.fn.bufwinid(buf)
+    local bar = vim.api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true }).str
+    local at = assert(bar:find(text, 1, true), bar)
+    local top = vim.fn.win_screenpos(win)
+    return { top[1] - 1, top[2] - 1 + vim.fn.strdisplaywidth(bar:sub(1, at - 1)) }
+  end
+  function _G.sidebar() return require("t3code.ui.sidebar").buffer() end
+  function _G.content_name()
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+      if name:find("t3code://thread/", 1, true) or name:find("%[%w%]$") then return name end
+    end
+  end
+  function _G.called(name)
+    for _, call in ipairs(_G.calls) do if call[1] == name then return call end end
+  end
+]], root)
+settle(300)
+
+local function click(pos, button, count, after)
+  for _ = 1, count or 1 do
+    vim.rpcrequest(ch, "nvim_input_mouse", button or "left", "press", "", 0, pos[1], pos[2])
+    vim.rpcrequest(ch, "nvim_input_mouse", button or "left", "release", "", 0, pos[1], pos[2])
+  end
+  -- Typed before syncing: a right click's menu waits for a key, and holds requests until it gets one.
+  if after then
+    vim.rpcrequest(ch, "nvim_input", after)
+  end
+  settle()
+end
+
+-- Sidebar
+local sidebar = lua("return _G.sidebar()")
+click(lua("return _G.where(...)", sidebar, "Alpha"))
+check((lua("return _G.content_name()") or ""):find("[A]", 1, true) ~= nil, "clicking a thread in the sidebar opens it")
+
+click(lua("return _G.where(...)", sidebar, "Bravo"))
+local meta = lua("local p = _G.where(...) return { p[1] + 1, p[2] }", sidebar, "Bravo")
+click(lua("return _G.where(...)", sidebar, "Alpha"))
+click(meta)
+check((lua("return _G.content_name()") or ""):find("[B]", 1, true) ~= nil, "clicking a thread's second line opens it too")
+
+click(lua("return _G.where(...)", sidebar, "Settled"))
+check(lua("return _G.where(...) ~= nil", sidebar, "▾ Settled"), "clicking a folded section opens it")
+settle(600) -- past 'mousetime', or this would count as the earlier click's second and third
+click(lua("return _G.where(...)", sidebar, "Settled"), "left", 2)
+check(lua("return _G.where(...) ~= nil", sidebar, "▸ Settled"), "a double click folds it once, not twice")
+
+local last = lua("local p = _G.where(_G.sidebar(), 'Settled') return { p[1] + 3, p[2] }")
+click(lua("return _G.where(...)", sidebar, "Alpha"))
+click(last)
+check((lua("return _G.content_name()") or ""):find("[A]", 1, true) ~= nil, "a click below the last row does nothing")
+
+-- Right-click menu
+lua("vim.api.nvim_set_current_win(vim.fn.bufwinid(_G.sidebar()))")
+click(lua("return _G.where(...)", sidebar, "Bravo"), "right", 1, "<Esc>")
+local menu = lua("return vim.fn.menu_info('PopUp').submenus")
+check(menu[1] == "Open thread" and vim.tbl_contains(menu, "Pin") and vim.tbl_contains(menu, "Snooze…"), "right-clicking a thread offers its actions above the built-in ones")
+lua("vim.cmd('emenu PopUp.Pin')")
+settle()
+local pinned = lua("return _G.called('dispatch') or false")
+check(pinned and pinned[2].type == "thread.pin" and pinned[2].threadId == "B", "a menu item acts on the thread clicked")
+
+-- Thread transcript
+lua([[
+  require("t3code").open("A")
+  local readme = ...
+  _G.on_item({ kind = "snapshot", snapshotSequence = 1, projection = { turnItems = {
+    { id = "1", type = "command_execution", input = "ls", output = "a\nb\nc", status = "completed" },
+    { id = "2", type = "file_change", fileName = readme, additions = 1, deletions = 0 },
+    { id = "3", type = "checkpoint", files = { {} } },
+    { id = "4", type = "approval_request", status = "waiting", prompt = "rm -rf build" },
+  } } })
+  require("t3code.store").threads.A.pendingRuntimeRequest = { kind = "command" }
+]], root .. "/README.md")
+settle(300)
+local thread = lua("return vim.api.nvim_get_current_buf()")
+local fold = lua("return _G.where(...)", thread, "^> %$ ls")
+click(fold)
+check(lua("return vim.fn.foldclosed(1)") == -1, "clicking a folded command opens it")
+settle(600) -- a second click within 'mousetime' is a double click, which selects a word here
+click(fold)
+check(lua("return vim.fn.foldclosed(1)") == 1, "clicking its first line folds it again")
+click(lua("return _G.where(...)", thread, "^✎"))
+check((lua("return _G.called('open_file') or {}"))[2] == root .. "/README.md", "clicking a changed file opens it")
+click(lua("return _G.where(...)", thread, "^◆ checkpoint"))
+check(lua("return _G.called('diff') ~= nil"), "clicking a checkpoint opens the diff picker")
+local hint = lua("local l = vim.fn.search('`d` decline', 'n') return l")
+local decline = lua("local buf, l = ... local line = vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1] local pos = vim.fn.screenpos(0, l, (line:find('`d`'))) return { pos.row - 1, pos.col - 1 }", thread, hint)
+click(decline)
+local responded = lua("return _G.called('respond') or false")
+check(responded and responded[3] == "decline", "clicking `d` decline in the approval declines")
+
+-- The composer box under the transcript: top border, hint, chips, bottom border.
+lua("local store = require('t3code.store') store.threads.A.pendingRuntimeRequest = nil for _, fn in ipairs(store.listeners) do fn() end")
+settle(300)
+local box = lua([[
+  local buf = ...
+  local count = vim.api.nvim_buf_line_count(buf)
+  local pos = vim.fn.screenpos(vim.fn.bufwinid(buf), count, 1)
+  return { pos.row - 1, pos.col - 1 }
+]], thread)
+click({ box[1] + 3, box[2] + 3 })
+check(lua("return _G.called('pick_model') ~= nil"), "clicking the model chip under the transcript picks the model")
+click({ box[1] + 2, box[2] + 5 })
+check(lua("return vim.api.nvim_buf_get_name(0):find('t3code://compose/', 1, true) ~= nil"), "clicking the hint opens the composer")
+
+-- Winbar buttons
+local compose = lua("return vim.api.nvim_get_current_buf()")
+click(lua("return _G.winbar_at(...)", compose, "q cancel"))
+check(lua("return vim.api.nvim_get_current_buf()") == thread, "the composer's `q cancel` is a button")
+lua("_G.calls = {}")
+click(lua("return _G.winbar_at(...)", thread, "D changes"))
+check(lua("return _G.called('diff') ~= nil"), "the thread winbar's `D changes` is a button")
+
+-- Thread panel
+local context = lua("return require('t3code.ui.context').buffer()")
+click(lua("return _G.where(...)", context, "Child"))
+check((lua("return _G.content_name()") or ""):find("[C]", 1, true) ~= nil, "clicking a row in the thread panel does its action")
+
+vim.fn.jobstop(job)
+print(failures == 0 and "all passed" or (failures .. " failed"))
+vim.cmd(failures == 0 and "qa!" or "cq!")

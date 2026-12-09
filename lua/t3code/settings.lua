@@ -147,17 +147,30 @@ end
 ---@field runtime_mode string
 ---@field interaction_mode "default"|"plan"
 
+--- The summary's parts, each with the key (after the controls' prefix) that changes it.
+---@param s t3code.Settings
+---@param env string|nil
+---@return { [1]: string, [2]: string }[]
+function M.parts(s, env)
+  local parts = { { M.model_label(s.model, env), "m" }, { M.runtime_label(s.runtime_mode), "M" } }
+  if s.interaction_mode == "plan" then
+    parts[#parts + 1] = { "Plan", "P" }
+  end
+  return parts
+end
+
 --- "Haiku 4.5 · Supervised · Plan", the composer footer of the desktop app in one line.
 ---@param s t3code.Settings
 ---@param escape boolean|nil double `%` for a statusline
 ---@param env string|nil
-function M.summary(s, escape, env)
-  local parts = { M.model_label(s.model, env), M.runtime_label(s.runtime_mode) }
-  if s.interaction_mode == "plan" then
-    parts[#parts + 1] = "Plan"
+---@param prefix string|nil for a statusline: each part becomes a button pressing `prefix` and its key
+function M.summary(s, escape, env, prefix)
+  local out = {}
+  for _, part in ipairs(M.parts(s, env)) do
+    local text = (escape or prefix) and part[1]:gsub("%%", "%%%%") or part[1]
+    out[#out + 1] = prefix and require("t3code.ui.mouse").button(prefix .. part[2], text) or text
   end
-  local text = table.concat(parts, " · ")
-  return escape and text:gsub("%%", "%%%%") or text
+  return table.concat(out, " · ")
 end
 
 --- Binds the three pickers on `buf`: `<prefix>m` model, `<prefix>M` access, `<prefix>P` plan or chat.

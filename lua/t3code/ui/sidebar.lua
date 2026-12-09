@@ -429,6 +429,44 @@ local function set_keymaps(buf)
   map("q", function()
     require("t3code.ui.layout").close()
   end, "close the T3 Code tab")
+
+  -- A click acts as <CR> on the row; the click has already put the cursor there.
+  local mouse = require("t3code.ui.mouse")
+  mouse.on_click(buf, function(at)
+    if at.below == 0 and state.nodes[at.line] then
+      activate()
+    end
+  end)
+  mouse.menu(buf, function()
+    local at = mouse.target()
+    local node = at and at.below == 0 and state.nodes[at.line]
+    local thread = node and node.kind == "thread" and store.threads[node.id]
+    local items = {}
+    if thread then
+      local organize = require("t3code.organize")
+      local project = store.projects[thread.projectId]
+      local snoozed = section_of(thread, os.time()) == "snoozed"
+      items = {
+        { "Open thread", function() require("t3code").open(thread.id) end },
+        { project and ("New thread in " .. project.title) or "New thread…", function() require("t3code").new_thread(project) end },
+        { thread.pinnedAt ~= nil and "Unpin" or "Pin", function() organize.pin(thread.id) end },
+        { snoozed and "Wake" or "Snooze…", function() organize.snooze(thread.id) end },
+        { thread.settledOverride == "settled" and "Unsettle" or "Settle", function() organize.settle(thread.id) end },
+      }
+      if #require("t3code.forge").links(thread) > 0 then
+        items[#items + 1] = { "Open pull/merge request", function() require("t3code.forge").open_pr(thread.id) end }
+      end
+    else
+      items[#items + 1] = { "New thread…", function() require("t3code").new_thread(filter.only_project()) end }
+    end
+    items[#items + 1] = { "Search threads…", function() require("t3code").search() end }
+    items[#items + 1] = { "Filter by project…", filter.pick_projects }
+    items[#items + 1] = { "Filter by environment…", filter.pick_envs }
+    if filter.active() then
+      items[#items + 1] = { "Clear the filters", filter.clear }
+    end
+    return items
+  end)
 end
 
 M.WIDTH = WIDTH

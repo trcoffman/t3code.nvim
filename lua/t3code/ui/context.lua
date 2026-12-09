@@ -410,6 +410,12 @@ function M.set_keymaps()
       vim.cmd("close")
     end
   end, "back to the sidebar")
+  require("t3code.ui.mouse").on_click(buf, function(at)
+    local action = at.below == 0 and rows[at.line]
+    if action then
+      action()
+    end
+  end)
 end
 
 return M

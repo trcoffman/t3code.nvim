@@ -199,6 +199,26 @@ reads "Showing one, two · @vps" (`<CR>` on it reopens the project checklist), s
 and a project or environment tag that every row would share is dropped. Filtered to one project, `n` lists that project
 first from any row. Filters last until Neovim exits.
 
+## Mouse
+
+With Neovim's `'mouse'` option on for Normal mode (the default), the tab works with a mouse:
+
+- **Sidebar.** Clicking a thread (either of its lines) opens it; clicking a section header folds or
+  unfolds it, and "… N more", "▴ show fewer" and the "Showing …" filter line do what `<CR>` does. A
+  double click acts once. Right-click a thread to open it, start a thread in its project, pin,
+  snooze, or settle it, or open its pull request; anywhere else for new thread, search, and filters.
+- **Thread.** Clicking a folded command opens it and clicking its first line folds it again. Clicking
+  a changed file (`✎`) opens it, a checkpoint opens the diff picker, and in an approval or question
+  each `` `a` accept ``-style key, and each numbered option, is a button. Double click still selects
+  a word, for copying.
+- **The box under the transcript.** Clicking it opens the composer; while a request waits on you, its
+  `a`, `A`, and `d` are buttons instead. The model and access chips open their pickers, and Plan
+  toggles.
+- **Winbars.** Every key named on the right of a thread's or the composer's winbar (`i write`,
+  `D changes`, `<C-s> send`, `q cancel`, …) is a button, and so are the model, access, and Plan
+  chips. Right-click a thread for the same actions as a menu.
+- **Thread panel.** Clicking a row does what `<CR>` on it does.
+
 ## New threads
 
 `:T3New`, the palette's "New thread…" and the sidebar's `n` all go through the same three steps:
@@ -269,6 +289,7 @@ From this directory:
 ```sh
 nvim --headless -u NONE -l tests/protocol_spec.lua   # no server needed
 nvim --headless -u NONE -l tests/layout_spec.lua     # the tab and its windows, client stubbed
+nvim --headless -u NONE -l tests/mouse_spec.lua      # real mouse events against a headless server
 ```
 
 The `tests/live_*.lua` files need a dev server and a token; each file's header lists its

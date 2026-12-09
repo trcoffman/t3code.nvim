@@ -2,6 +2,7 @@
 -- stream. The buffer is read-only; messages go through the composer split.
 local store = require("t3code.store")
 local util = require("t3code.util")
+local mouse = require("t3code.ui.mouse")
 
 local M = {}
 
@@ -20,6 +21,8 @@ local OUTPUT_TAIL = 15
 ---@field refetch_timer uv.uv_timer_t|nil
 ---@field projection table|nil
 ---@field folds { [1]: integer, [2]: integer }[]  line ranges of the command blocks
+---@field targets table<integer, table>  line -> what a click on it does
+---@field box { pending: boolean, [integer]: { segments: table[], sep: string } }|nil  the composer box's rows, by row under the last line
 ---@field chosen table<string, any>  settings picked here that the shell has not caught up with
 
 ---@type table<string, t3code.ThreadView>
@@ -198,10 +201,11 @@ end
 
 ---@param view t3code.ThreadView
 ---@return string[] lines, { [1]: integer, [2]: integer }[] folds  command blocks, closed until opened
+---@return table<integer, { key: string|nil, keys: boolean|nil, file: string|nil }> targets  what a click on a line does
 local function render_lines(view)
   local thread = store.threads[view.thread_id]
   local project = thread and store.projects[thread.projectId]
-  local lines, folds = {}, {}
+  local lines, folds, targets = {}, {}, {}
   if #view.items == 0 then
     lines[1] = "*Loading…*"
   end
@@ -215,13 +219,27 @@ local function render_lines(view)
     if #item_lines > 0 then
       if item.type == "command_execution" and #item_lines > 1 then
         folds[#folds + 1] = { #lines + 1, #lines + #item_lines }
+      elseif item.type == "file_change" and item.fileName then
+        targets[#lines + 1] = { file = item.fileName }
+      elseif item.type == "checkpoint" then
+        targets[#lines + 1] = { key = "D" }
+      elseif item.type == "approval_request" or item.type == "user_input_request" then
+        for i, line in ipairs(item_lines) do
+          if line:match("^%*`%a`") then
+            targets[#lines + i] = { keys = true } -- "*`a` accept · `d` decline*": each names its key
+          elseif item.type == "user_input_request" and line:match("^%d+%. ") then
+            targets[#lines + i] = { key = "a" } -- an option: answering starts with the picker
+          end
+        end
       end
       vim.list_extend(lines, item_lines)
       lines[#lines + 1] = ""
     end
   end
-  return lines, folds
+  return lines, folds, targets
 end
+
+local HINT_SEP, CHIP_SEP = "  ·  ", " · "
 
 --- The desktop composer, as a placeholder under the transcript: what it would send with, and the key.
 ---@param view t3code.ThreadView
@@ -238,25 +256,56 @@ local function composer_hint(view, last, win)
     local pad = math.max(0, width - 2 - vim.fn.strdisplaywidth(text))
     return { { "│ ", "FloatBorder" }, { text .. (" "):rep(pad), hl }, { " │", "FloatBorder" } }
   end
+  -- Each segment carries the key a click on it presses.
   local hint
   if thread.pendingRuntimeRequest and thread.pendingRuntimeRequest.kind == "user_input" then
-    hint = "Question  ·  a answer  ·  d dismiss"
+    hint = { { "Question" }, { "a answer", "a" }, { "d dismiss", "d" } }
   elseif thread.pendingRuntimeRequest then
-    hint = "Approval needed  ·  a accept  ·  A for session  ·  d decline"
+    hint = { { "Approval needed" }, { "a accept", "a" }, { "A for session", "A" }, { "d decline", "d" } }
   elseif thread.activeRunId then
-    hint = "Working…  ·  i to queue a message  ·  <C-c> to stop"
+    hint = { { "Working…", "i" }, { "i to queue a message", "i" }, { "<C-c> to stop", "<C-c>" } }
   else
-    hint = "Ask for follow-up changes  ·  i to write"
+    hint = { { "Ask for follow-up changes", "i" }, { "i to write", "i" } }
   end
-  local chips = require("t3code.settings").summary(require("t3code").thread_settings(view.thread_id, view.chosen), nil, thread._env)
+  local chips = require("t3code.settings").parts(require("t3code").thread_settings(view.thread_id, view.chosen), thread._env)
+  -- Rows of the box under the transcript's last line: the border, these two, the border.
+  view.box = {
+    pending = thread.pendingRuntimeRequest ~= nil,
+    [2] = { segments = hint, sep = HINT_SEP },
+    [3] = { segments = chips, sep = CHIP_SEP },
+  }
   vim.api.nvim_buf_set_extmark(view.buf, ns, last - 1, 0, {
     virt_lines = {
       { { "╭" .. ("─"):rep(width) .. "╮", "FloatBorder" } },
-      row(hint, thread.pendingRuntimeRequest and "WarningMsg" or "Comment"),
-      row(chips, "Special"),
+      row(mouse.join(hint, HINT_SEP), thread.pendingRuntimeRequest and "WarningMsg" or "Comment"),
+      row(mouse.join(chips, CHIP_SEP), "Special"),
       { { "╰" .. ("─"):rep(width) .. "╯", "FloatBorder" } },
     },
   })
+end
+
+--- What a click on the composer box presses: `below` rows under the last line, at window column `col`.
+---@param view t3code.ThreadView
+---@param below integer
+---@param col integer
+---@return string|nil
+local function box_key(view, below, col)
+  local box = view.box
+  if not box or below < 1 or below > 4 then
+    return nil
+  end
+  local row = box[below]
+  -- The row starts with "│ ".
+  local key, on_segment = nil, false
+  if row then
+    key, on_segment = mouse.key_at(row.segments, row.sep, col - 2)
+  end
+  -- Anywhere else in the box opens the composer, as clicking the desktop's does, unless a request
+  -- is waiting on an answer.
+  if not on_segment and not box.pending then
+    return "i"
+  end
+  return key
 end
 
 ---@param view t3code.ThreadView
@@ -264,8 +313,8 @@ local function render(view)
   if not vim.api.nvim_buf_is_valid(view.buf) then
     return
   end
-  local lines, folds = render_lines(view)
-  view.folds = folds
+  local lines, folds, targets = render_lines(view)
+  view.folds, view.targets = folds, targets
   local thread = store.threads[view.thread_id]
   local name = ("t3code://%s [%s]"):format(((thread and thread.title) or "thread"):gsub("[/\n]", " "), view.thread_id:sub(-6))
   if vim.api.nvim_buf_get_name(view.buf) ~= name then
@@ -427,13 +476,18 @@ function M.compose(opts)
     if not vim.api.nvim_win_is_valid(win) then
       return
     end
-    local chips = opts.settings and ("%%#Comment#  ·  %%#Special#%s"):format(require("t3code.settings").summary(opts.settings.get(), true, env_id())) or ""
+    local chips = opts.settings and ("%%#Comment#  ·  %%#Special#%s"):format(require("t3code.settings").summary(opts.settings.get(), true, env_id(), "g")) or ""
     local count = #images > 0 and ("%%#DiagnosticInfo#  󰋩 %d"):format(#images) or ""
+    local keys = { { "<C-s>", "send" }, { "<C-v>", "image" } }
+    if opts.settings then
+      keys[#keys + 1] = { { "gm", "gM", "gP" }, "settings" }
+    end
+    keys[#keys + 1] = { "q", "cancel" }
     vim.wo[win].winbar = ("%%#Title# %s%s%s%%=%%#Comment#%s "):format(
       (opts.title:gsub("%%", "%%%%")),
       chips,
       count,
-      opts.settings and "<C-s> send · <C-v> image · gm gM gP · q cancel" or "<C-s> send · <C-v> image · q cancel"
+      M.key_hints(keys)
     )
   end
   winbar()
@@ -531,6 +585,20 @@ function M.compose(opts)
   vim.cmd("startinsert")
 end
 
+--- Opens a file the transcript names. A relative path is relative to the checkout the thread works in.
+---@param view t3code.ThreadView
+---@param name string
+local function open_path(view, name)
+  local thread = store.threads[view.thread_id]
+  local base = thread and require("t3code.jj").cwd(thread)
+  local path = name ~= "" and (name:sub(1, 1) == "/" and name or (base and vim.fs.joinpath(base, name)))
+  if path and vim.uv.fs_stat(path) then
+    require("t3code.util").open_file(path)
+  else
+    vim.notify("t3code: no file " .. name .. " in this thread's checkout", vim.log.levels.INFO)
+  end
+end
+
 ---@param view t3code.ThreadView
 local function set_keymaps(view)
   local t3 = require("t3code")
@@ -614,16 +682,7 @@ local function set_keymaps(view)
     require("t3code.ui.context").refresh()
   end, "refresh")
   map("gf", function()
-    -- A path in the transcript is relative to the checkout the thread works in.
-    local thread = store.threads[view.thread_id]
-    local base = thread and require("t3code.jj").cwd(thread)
-    local name = vim.fn.expand("<cfile>")
-    local path = base and name ~= "" and vim.fs.joinpath(base, name)
-    if path and vim.uv.fs_stat(path) then
-      require("t3code.util").open_file(path)
-    else
-      vim.notify("t3code: no file " .. name .. " in this thread's checkout", vim.log.levels.INFO)
-    end
+    open_path(view, vim.fn.expand("<cfile>"))
   end, "open the file under the cursor in its repository")
   map("gc", function()
     require("t3code.ui.layout").toggle_context()
@@ -631,6 +690,74 @@ local function set_keymaps(view)
   map("<Tab>", function()
     require("t3code.ui.layout").focus_context()
   end, "focus the thread panel")
+
+  mouse.on_click(view.buf, function(at)
+    if at.below > 0 then
+      local key = at.line == vim.api.nvim_buf_line_count(view.buf) and box_key(view, at.below, at.wincol)
+      return key and mouse.press(key)
+    end
+    -- A command block opens and closes from its first line, as the desktop's rows do.
+    if vim.fn.foldclosed(at.line) ~= -1 then
+      return vim.cmd(at.line .. "foldopen")
+    end
+    for _, fold in ipairs(view.folds or {}) do
+      if fold[1] == at.line then
+        return vim.cmd(at.line .. "foldclose")
+      end
+    end
+    local target = (view.targets or {})[at.line]
+    if not target then
+      return
+    elseif target.file then
+      open_path(view, target.file)
+    elseif target.key then
+      mouse.press(target.key)
+    elseif target.keys then
+      -- "*`a` accept · `A` accept for session · `d` decline*": the key named by the part clicked.
+      local line = vim.api.nvim_buf_get_lines(view.buf, at.line - 1, at.line, false)[1] or ""
+      for from, key, to in line:gmatch("()`([^`]+)`[^·*]*()") do
+        if at.col >= from and at.col < to then
+          return mouse.press(key)
+        end
+      end
+    end
+  end)
+  mouse.menu(view.buf, function()
+    local thread = store.threads[view.thread_id]
+    if not thread then
+      return {}
+    end
+    local function key(lhs)
+      return function()
+        mouse.press(lhs)
+      end
+    end
+    local items = {}
+    local request = thread.pendingRuntimeRequest
+    if request and request.kind == "user_input" then
+      vim.list_extend(items, { { "Answer the question", key("a") }, { "Dismiss the question", key("d") } })
+    elseif request then
+      vim.list_extend(items, { { "Accept", key("a") }, { "Accept for the session", key("A") }, { "Decline", key("d") } })
+    end
+    items[#items + 1] = { thread.activeRunId and "Queue a message" or "Write a message", key("i") }
+    if thread.activeRunId then
+      items[#items + 1] = { "Stop the run", key("<C-c>") }
+    end
+    vim.list_extend(items, {
+      { "Review changes…", key("D") },
+      { "Model…", key("m") },
+      { "Access…", key("M") },
+      { thread_settings().get().interaction_mode == "plan" and "Leave Plan mode" or "Plan mode", key("P") },
+    })
+    if #require("t3code.forge").links(thread) > 0 then
+      items[#items + 1] = { "Open pull/merge request", key("gp") }
+    end
+    if thread.lineage and thread.lineage.parentThreadId then
+      items[#items + 1] = { "Go to the parent thread", key("gu") }
+    end
+    items[#items + 1] = { "Show/hide the thread panel", key("gc") }
+    return items
+  end)
 end
 
 --- Command blocks are folded until opened (`za`): the agent runs many, and the answer is what you read.
@@ -666,11 +793,29 @@ function M.winbar()
   local status = thread and thread.status or "loading"
   local icon = require("t3code.pickers").STATUS_ICON[status] or "·"
   local request = thread and thread.pendingRuntimeRequest
-  local keys = (request and request.kind == "user_input") and "a answer · d dismiss · <C-c> stop"
-    or request and "a accept · A session · d decline · <C-c> stop"
-    or "i write · m M P settings · D changes · q back"
-  local chips = thread and require("t3code.settings").summary(require("t3code").thread_settings(view.thread_id, view.chosen), true, thread._env) or ""
-  return "%#Title# " .. icon .. " " .. title .. " %#Comment#· " .. status .. (thread and thread.branch and ("  " .. thread.branch:gsub("%%", "%%%%")) or "") .. "  %#Special#" .. chips .. "%#Comment#%=  " .. keys:gsub("%%", "%%%%") .. " "
+  local keys = (request and request.kind == "user_input") and { { "a", "answer" }, { "d", "dismiss" }, { "<C-c>", "stop" } }
+    or request and { { "a", "accept" }, { "A", "session" }, { "d", "decline" }, { "<C-c>", "stop" } }
+    or { { "i", "write" }, { { "m", "M", "P" }, "settings" }, { "D", "changes" }, { "q", "back" } }
+  -- The model, access, and Plan chips, and each key named on the right, are buttons.
+  local chips = thread and require("t3code.settings").summary(require("t3code").thread_settings(view.thread_id, view.chosen), true, thread._env, "") or ""
+  return "%#Title# " .. icon .. " " .. title .. " %#Comment#· " .. status .. (thread and thread.branch and ("  " .. thread.branch:gsub("%%", "%%%%")) or "") .. "  %#Special#" .. chips .. "%#Comment#%=  " .. M.key_hints(keys) .. " "
+end
+
+--- "i write · m M P settings" for a statusline, each key a button that presses it.
+---@param hints { [1]: string|string[], [2]: string }[] the key (or keys) and what it does
+function M.key_hints(hints)
+  local out = {}
+  for _, hint in ipairs(hints) do
+    local keys, label = hint[1], hint[2]
+    if type(keys) == "string" then
+      out[#out + 1] = mouse.button(keys, keys .. " " .. label)
+    else
+      out[#out + 1] = table.concat(vim.tbl_map(function(key)
+        return mouse.button(key, key)
+      end, keys), " ") .. " " .. label
+    end
+  end
+  return table.concat(out, " · ")
 end
 
 ---@param thread_id string
