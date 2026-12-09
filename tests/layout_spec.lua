@@ -23,6 +23,9 @@ vim.cmd("T3Sidebar")
 check(#vim.api.nvim_list_tabpages() == 2, "T3Sidebar opens its own tab")
 check(#vim.api.nvim_tabpage_list_wins(0) == 2, "the tab holds only the sidebar and one content window")
 check(vim.bo.filetype == "t3code-sidebar" and vim.wo.winfixbuf, "the sidebar is focused and its buffer is fixed")
+check(vim.t.tabname == "T3 Code", "the tab is named T3 Code")
+local tabline = vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str
+check(tabline:find("T3 Code", 1, true) ~= nil and tabline:find("scratch.txt", 1, true) ~= nil, "the tabline shows T3 Code beside the other tab's file")
 
 local store = require("t3code.store")
 local dir_a = vim.uv.fs_realpath(vim.fn.getcwd())

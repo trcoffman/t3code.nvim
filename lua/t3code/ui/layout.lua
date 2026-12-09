@@ -158,6 +158,7 @@ function M.open()
   else
     vim.cmd("tabnew")
     tab = vim.api.nvim_get_current_tabpage()
+    require("t3code.ui.tabline").attach(tab)
     vim.api.nvim_win_set_buf(0, home())
     style_content(0)
   end
