@@ -97,6 +97,97 @@ function M.stored_path(attachment)
   return found[1]
 end
 
+local EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/gif"] = "gif", ["image/webp"] = "webp" }
+local RETRY_S = 60 -- a failed fetch is tried again after this long, not on every render
+local fetching = {} ---@type table<string, true>
+local failed_at = {} ---@type table<string, integer>
+local warned = {} ---@type table<string, true> environments already reported as failing
+
+local function cache_dir()
+  local dir = vim.fs.joinpath(vim.fn.stdpath("cache"), "t3code", "attachments")
+  vim.fn.mkdir(dir, "p", "0o700")
+  return dir
+end
+
+--- Fetches a sent image from the environment that holds it, as the desktop app does: an
+--- `assets.createUrl` link, then a GET with no token (the link's secret authorizes it). This is the
+--- only way to reach a remote environment's files, a bridge's among them, whose images
+--- live with its backing service rather than on disk.
+---@param attachment { id: string, name: string|nil, mimeType: string|nil }
+---@param env_id string
+---@param file string where the copy goes
+---@param key string
+---@param on_ready fun()
+local function fetch(attachment, env_id, file, key, on_ready)
+  local t3 = require("t3code")
+  local function fail(why)
+    fetching[key], failed_at[key] = nil, os.time()
+    if not warned[env_id] then
+      warned[env_id] = true
+      vim.notify(("t3code: cannot show images from %s: %s"):format(require("t3code.envs").label(env_id), why), vim.log.levels.WARN)
+    end
+  end
+  fetching[key] = true
+  t3.request("assets.createUrl", {
+    resource = {
+      _tag = "attachment",
+      attachmentId = attachment.id,
+      fileName = attachment.name,
+      mimeType = attachment.mimeType,
+      disposition = "inline",
+    },
+  }, function(err, link)
+    if err or not (link and link.relativeUrl) then
+      return fail(err and err.message or "no link returned")
+    end
+    local client, client_err = t3.client(env_id)
+    if not client then
+      return fail(client_err or "not connected")
+    end
+    local partial = file .. ".part"
+    vim.system({
+      "curl", "--silent", "--show-error", "--fail", "--max-time", "60",
+      "--output", partial,
+      ("%s://%s:%d%s"):format(client.opts.secure and "https" or "http", client.opts.host, client.opts.port, link.relativeUrl),
+    }, { text = true }, vim.schedule_wrap(function(result)
+      if result.code ~= 0 or read_size(partial) == 0 then
+        vim.uv.fs_unlink(partial)
+        return fail(vim.trim(result.stderr or "") ~= "" and vim.trim(result.stderr) or "empty download")
+      end
+      vim.uv.fs_rename(partial, file)
+      fetching[key], failed_at[key], warned[env_id] = nil, nil, nil
+      on_ready()
+    end))
+  end, env_id)
+end
+
+--- A file holding a sent image's bytes: the local server's own copy, else one fetched from the
+--- environment into Neovim's cache. Returns nil while that fetch runs, and calls `on_ready` once
+--- the file is there.
+---@param attachment { id: string, name: string|nil, mimeType: string|nil }
+---@param env_id string|nil  default: this machine
+---@param on_ready fun()
+---@return string|nil
+function M.image_path(attachment, env_id, on_ready)
+  local envs = require("t3code.envs")
+  env_id = env_id or envs.LOCAL
+  if env_id == envs.LOCAL then
+    local stored = M.stored_path(attachment)
+    if stored then
+      return stored
+    end
+  end
+  local key = env_id .. "-" .. attachment.id
+  local ext = EXT[attachment.mimeType or ""] or ((attachment.name or ""):match("%.(%w+)$") or "png"):lower()
+  local file = vim.fs.joinpath(cache_dir(), key:gsub("[^%w._-]", "_") .. "." .. ext)
+  if read_size(file) > 0 then
+    return file
+  end
+  if not fetching[key] and os.time() - (failed_at[key] or 0) >= RETRY_S then
+    fetch(attachment, env_id, file, key, on_ready)
+  end
+end
+
 --- Whether images can be drawn in the buffer: snacks.image on a terminal that speaks kitty's protocol.
 ---@return boolean
 function M.can_display()

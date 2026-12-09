@@ -28,6 +28,7 @@ local OUTPUT_TAIL = 15
 ---@type table<string, t3code.ThreadView>
 local views = {}
 local last_shown ---@type string|nil the thread most recently put in the content window
+local schedule_render ---@type fun(view: t3code.ThreadView) defined below; renderers ask for a redraw
 
 local function quote(text, max)
   local lines = util.lines(text)
@@ -62,7 +63,7 @@ end
 
 --- Each renderer returns the item's lines. Types without one still show up, as a single line.
 local renderers = {
-  user_message = function(item)
+  user_message = function(item, view)
     local lines = { "## You", "" }
     -- A message sent while the agent works: a steer is read between its steps, so it can still be
     -- waiting; a queued one starts its own turn after the current one.
@@ -80,10 +81,16 @@ local renderers = {
     vim.list_extend(lines, util.lines((item.text or ""):gsub("%[Image #(%d+)%]", "`[Image #%1]`")))
     local images = require("t3code.attachments")
     local draw = images.can_display()
+    local thread = store.threads[view.thread_id]
     for i, attachment in ipairs(item.attachments or {}) do
       lines[#lines + 1] = i == 1 and "" or nil
-      -- snacks.image draws a markdown image in place; without it, name the file.
-      local path = draw and attachment.type == "image" and images.stored_path(attachment)
+      -- snacks.image draws a markdown image in place; without it, or until a remote environment's
+      -- image has been fetched, name the file.
+      local path = draw
+        and attachment.type == "image"
+        and images.image_path(attachment, thread and thread._env, function()
+          schedule_render(view)
+        end)
       lines[#lines + 1] = path and ("![%s](%s)"):format(attachment.name, path) or ("󰋩 `%s`"):format(attachment.name or attachment.type)
     end
     return lines
@@ -215,7 +222,7 @@ local function render_lines(view)
   end
   for _, item in ipairs(view.items) do
     local render = renderers[item.type]
-    local item_lines = flatten(render and render(item) or { ("· %s"):format(item.type:gsub("_", " ")) })
+    local item_lines = flatten(render and render(item, view) or { ("· %s"):format(item.type:gsub("_", " ")) })
     if #item_lines > 0 then
       if item.type == "command_execution" and #item_lines > 1 then
         folds[#folds + 1] = { #lines + 1, #lines + #item_lines }
@@ -353,7 +360,7 @@ local function render(view)
 end
 
 ---@param view t3code.ThreadView
-local function schedule_render(view)
+function schedule_render(view)
   if view.render_timer then
     return
   end
