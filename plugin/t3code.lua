@@ -55,12 +55,13 @@ local commands = {
         return vim.notify("t3code: open a thread first", vim.log.levels.INFO)
       end
       if args.args ~= "" then
-        return t3().send(id, args.args)
+        return t3().send(id, args.args, nil, nil, args.bang and "queue" or "steer")
       end
-      require("t3code.ui.thread").compose({ title = "Message", on_send = function(text, images) t3().with_attachments(images, function(a) t3().send(id, text, nil, a) end, (require("t3code.store").threads[id] or {})._env) end })
+      require("t3code.ui.thread").compose(require("t3code.ui.thread").message_opts(id))
     end,
     nargs = "*",
-    desc = "Send a message to the open thread",
+    bang = true,
+    desc = "Send a message to the open thread (!: queue it after the current turn)",
   },
   T3EnvAdd = {
     fn = function(args)

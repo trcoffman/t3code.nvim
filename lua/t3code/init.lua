@@ -218,8 +218,10 @@ end
 ---@param text string
 ---@param cb fun(err: table|nil, value: any)?
 ---@param attachments table[]|nil uploaded descriptors from `with_attachments`
-function M.send(thread_id, text, cb, attachments)
-  M.dispatch({
+---@param delivery "steer"|"queue"|nil while the agent works: "steer" (default) joins its turn,
+---"queue" starts a turn of its own after it
+function M.send(thread_id, text, cb, attachments, delivery)
+  local command = {
     type = "message.dispatch",
     threadId = thread_id,
     messageId = util.uuid(),
@@ -228,10 +230,17 @@ function M.send(thread_id, text, cb, attachments)
     createdBy = "user",
     -- The contract has no editor source; "web" is the nearest human-driven one.
     creationSource = "web",
-    -- What the web client sends: "auto" lets the server start, queue, or steer by the thread's state.
+    -- What the web client sends: "auto" lets the server start or steer by the thread's state, and
+    -- queue only when the provider cannot steer.
     deliveryIntent = "auto",
     dispatchMode = { type = "start_immediately" },
-  }, cb)
+  }
+  if delivery == "queue" then
+    -- As the web client queues: no intent, so the server keeps the queue; an idle thread starts it.
+    command.deliveryIntent = nil
+    command.dispatchMode = { type = "queue_after_active" }
+  end
+  M.dispatch(command, cb)
 end
 
 --- The model for a new thread: configured, else the project's default, else what its latest thread

@@ -270,7 +270,7 @@ local function composer_hint(view, last, win)
   elseif thread.pendingRuntimeRequest then
     hint = { { "Approval needed" }, { "a accept", "a" }, { "A for session", "A" }, { "d decline", "d" } }
   elseif thread.activeRunId then
-    hint = { { "Working…", "i" }, { "i to queue a message", "i" }, { "<C-c> to stop", "<C-c>" } }
+    hint = { { "Working…", "i" }, { "i to steer or queue", "i" }, { "<C-c> to stop", "<C-c>" } }
   else
     hint = { { "Ask for follow-up changes", "i" }, { "i to write", "i" } }
   end
@@ -454,9 +454,10 @@ local function current_view(buf)
   end
 end
 
---- A scratch split for writing a message; `<C-s>` or `:w` sends it. With `settings`, the winbar shows
---- the model, access, and plan state, and `gm` `gM` `gP` change them.
----@param opts { title: string, on_send: fun(text: string, images: t3code.Attachment[]), settings: { get: fun(): t3code.Settings, set: fun(field: string, value: any) }|nil, text: string[]|nil, cwd: string|nil, env: string|nil }
+--- A scratch split for writing a message; `<C-s>` or `:w` sends it. With `queue`, `<M-s>` sends it
+--- as "queue" instead: after the agent's current turn rather than into it. With `settings`, the
+--- winbar shows the model, access, and plan state, and `gm` `gM` `gP` change them.
+---@param opts { title: string, on_send: fun(text: string, images: t3code.Attachment[], delivery: "steer"|"queue"), queue: boolean|nil, settings: { get: fun(): t3code.Settings, set: fun(field: string, value: any) }|nil, text: string[]|nil, cwd: string|nil, env: string|nil }
 function M.compose(opts)
   -- What `@` searches and whose commands `/` offers: this thread's, unless the caller says otherwise.
   local for_thread = store.threads[M.current_thread_id() or ""]
@@ -485,7 +486,11 @@ function M.compose(opts)
     end
     local chips = opts.settings and ("%%#Comment#  ·  %%#Special#%s"):format(require("t3code.settings").summary(opts.settings.get(), true, env_id(), "g")) or ""
     local count = #images > 0 and ("%%#DiagnosticInfo#  󰋩 %d"):format(#images) or ""
-    local keys = { { "<C-s>", "send" }, { "<C-v>", "image" } }
+    local keys = { { "<C-s>", "send" } }
+    if opts.queue then
+      keys[#keys + 1] = { "<M-s>", "queue" }
+    end
+    keys[#keys + 1] = { "<C-v>", "image" }
     if opts.settings then
       keys[#keys + 1] = { { "gm", "gM", "gP" }, "settings" }
     end
@@ -539,14 +544,14 @@ function M.compose(opts)
       vim.api.nvim_set_current_win(origin)
     end
   end
-  local function send()
+  local function send(delivery)
     local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
     if text == "" then
       return vim.notify("t3code: nothing to send", vim.log.levels.INFO)
     end
     vim.bo[buf].modified = false
     dismiss()
-    opts.on_send(text, images)
+    opts.on_send(text, images, delivery == "queue" and "queue" or "steer")
   end
   -- Moving away from an empty composer closes it; one with text or an image stays. A picker opened
   -- from the composer is a floating window and does not count as leaving.
@@ -568,8 +573,11 @@ function M.compose(opts)
       end)
     end,
   })
-  vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = send })
-  vim.keymap.set({ "n", "i" }, "<C-s>", send, { buffer = buf, desc = "Send to T3 Code" })
+  vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = function() send("steer") end })
+  vim.keymap.set({ "n", "i" }, "<C-s>", function() send("steer") end, { buffer = buf, desc = "Send to T3 Code" })
+  if opts.queue then
+    vim.keymap.set({ "n", "i" }, "<M-s>", function() send("queue") end, { buffer = buf, desc = "Queue after the current turn" })
+  end
   vim.keymap.set("n", "q", function()
     vim.bo[buf].modified = false
     require("t3code.attachments").discard(images)
@@ -590,6 +598,23 @@ function M.compose(opts)
     vim.api.nvim_win_set_cursor(win, { #opts.text, 0 })
   end
   vim.cmd("startinsert")
+end
+
+--- Composer options for a message to an existing thread: its title, settings, and both ways to send.
+---@param thread_id string
+---@param extra table|nil more `compose` options, e.g. `text`
+function M.message_opts(thread_id, extra)
+  local t3 = require("t3code")
+  return vim.tbl_extend("force", {
+    title = (store.threads[thread_id] or {}).title or "Message",
+    settings = M.controls(thread_id),
+    queue = true,
+    on_send = function(text, images, delivery)
+      t3.with_attachments(images, function(attachments)
+        t3.send(thread_id, text, nil, attachments, delivery)
+      end, (store.threads[thread_id] or {})._env)
+    end,
+  }, extra or {})
 end
 
 --- Opens a file the transcript names. A relative path is relative to the checkout the thread works in.
@@ -616,15 +641,7 @@ local function set_keymaps(view)
     return M.controls(view.thread_id)
   end
   local function compose()
-    M.compose({
-      title = (store.threads[view.thread_id] or {}).title or "Message",
-      settings = thread_settings(),
-      on_send = function(text, images)
-        t3.with_attachments(images, function(attachments)
-          t3.send(view.thread_id, text, nil, attachments)
-        end, (store.threads[view.thread_id] or {})._env)
-      end,
-    })
+    M.compose(M.message_opts(view.thread_id))
   end
   local controls = thread_settings()
   require("t3code.settings").map_controls(view.buf, "", controls.get, controls.set, function()
@@ -746,7 +763,7 @@ local function set_keymaps(view)
     elseif request then
       vim.list_extend(items, { { "Accept", key("a") }, { "Accept for the session", key("A") }, { "Decline", key("d") } })
     end
-    items[#items + 1] = { thread.activeRunId and "Queue a message" or "Write a message", key("i") }
+    items[#items + 1] = { thread.activeRunId and "Steer or queue a message" or "Write a message", key("i") }
     if thread.activeRunId then
       items[#items + 1] = { "Stop the run", key("<C-c>") }
     end

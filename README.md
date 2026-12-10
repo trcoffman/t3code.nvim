@@ -127,7 +127,7 @@ it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitla
 | `:T3Threads` / `:T3Archived` | Pick a thread. Settled and archived threads are hidden; `alt-s` and `alt-a` show them (`s` and `a` badges in the snacks title). `:T3Archived` lists only archived threads. The archive is read from each environment when asked for (the live stream doesn't carry it); one that doesn't answer in 5s is skipped for the session |
 | `:T3Search [text]` | Search every thread's messages, live, on the server |
 | `:T3New` | Start a thread: pick the project (the current directory's is listed first), then where it runs (see [New threads](#new-threads)), then write the prompt |
-| `:T3Send [text]` | Message the open thread; no text opens a compose buffer |
+| `:T3Send[!] [text]` | Message the open thread; no text opens a compose buffer. While the agent works the message steers its turn; `!` queues it for after the turn instead |
 | `:T3Interrupt` | Interrupt the open thread's run |
 | `:T3Diff` | Pick which of the thread's changes to review in diffview |
 | `:T3Revset [revset]` | Pick the thread's jj revset, or set the one given |
@@ -136,7 +136,8 @@ it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitla
 | `:T3Envs` | List the environments; reconnect or forget one |
 | `:T3Restart` | Drop the connection; the next command reconnects |
 
-Thread buffer: `i` or `<CR>` write a message (`<C-s>` sends), `<C-c>` interrupt, `a` / `A` / `d`
+Thread buffer: `i` or `<CR>` write a message (`<C-s>` sends; while the agent works it steers the
+current turn, and `<M-s>` queues the message for after it instead), `<C-c>` interrupt, `a` / `A` / `d`
 accept, accept for the session, or decline a pending request, `gp` pull or merge request, `gr` jj revset, `gu` up to the parent thread (a subagent's, or the one a fork came from),
 `r` refresh, `q` back to the sidebar.
 
@@ -215,7 +216,7 @@ With Neovim's `'mouse'` option on for Normal mode (the default), the tab works w
   `a`, `A`, and `d` are buttons instead. The model and access chips open their pickers, and Plan
   toggles.
 - **Winbars.** Every key named on the right of a thread's or the composer's winbar (`i write`,
-  `D changes`, `<C-s> send`, `q cancel`, …) is a button, and so are the model, access, and Plan
+  `D changes`, `<C-s> send`, `<M-s> queue`, `q cancel`, …) is a button, and so are the model, access, and Plan
   chips. Right-click a thread for the same actions as a menu.
 - **Thread panel.** Clicking a row does what `<CR>` on it does.
 

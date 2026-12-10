@@ -172,6 +172,19 @@ check(lua("return vim.api.nvim_buf_get_name(0):find('t3code://compose/', 1, true
 local compose = lua("return vim.api.nvim_get_current_buf()")
 click(lua("return _G.winbar_at(...)", compose, "q cancel"))
 check(lua("return vim.api.nvim_get_current_buf()") == thread, "the composer's `q cancel` is a button")
+-- Sending: `<C-s>` steers (the server's "auto"), `<M-s>` queues after the current turn.
+local function sent_with(button)
+  lua("_G.calls = {} require('t3code.ui.thread').compose(require('t3code.ui.thread').message_opts('A', { text = { 'hi' } }))")
+  settle()
+  click(lua("return _G.winbar_at(...)", lua("return vim.api.nvim_get_current_buf()"), button))
+  settle()
+  local call = lua("return _G.called('dispatch') or false")
+  return call and call[2] or {}
+end
+local steer = sent_with("<C-s> send")
+check(steer.type == "message.dispatch" and steer.deliveryIntent == "auto" and steer.dispatchMode.type == "start_immediately", "the composer's `<C-s> send` steers by default")
+local queued = sent_with("<M-s> queue")
+check(queued.text == "hi" and queued.deliveryIntent == nil and queued.dispatchMode.type == "queue_after_active", "the composer's `<M-s> queue` queues after the turn")
 lua("_G.calls = {}")
 click(lua("return _G.winbar_at(...)", thread, "D changes"))
 check(lua("return _G.called('diff') ~= nil"), "the thread winbar's `D changes` is a button")

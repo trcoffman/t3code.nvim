@@ -53,16 +53,7 @@ local function commands()
     { id = "filter-clear", label = "Sidebar: show every project and environment", run = function() require("t3code.ui.filter").clear() end },
 
     { id = "write", label = "Message: write…", when = has_thread, run = function()
-      local id = thread_ui().current_thread_id()
-      thread_ui().compose({
-        title = (store.threads[id] or {}).title or "Message",
-        settings = controls(id),
-        on_send = function(text, images)
-          t3.with_attachments(images, function(attachments)
-            t3.send(id, text, nil, attachments)
-          end, (store.threads[id] or {})._env)
-        end,
-      })
+      thread_ui().compose(thread_ui().message_opts(thread_ui().current_thread_id()))
     end },
     { id = "stop", label = "Run: stop", when = function(_, thread) return thread ~= nil and thread.activeRunId ~= nil end, run = function()
       t3.interrupt(thread_ui().current_thread_id())
@@ -163,17 +154,7 @@ function M.send_context(visual)
   local text = { ("%s:%s"):format(path, range), "", "```" .. vim.bo[buf].filetype }
   vim.list_extend(text, lines)
   vim.list_extend(text, { "```", "", "" })
-  local c = thread_ui().controls(id)
-  thread_ui().compose({
-    title = (store.threads[id] or {}).title or "Message",
-    settings = c,
-    text = text,
-    on_send = function(body, images)
-      require("t3code").with_attachments(images, function(attachments)
-        require("t3code").send(id, body, nil, attachments)
-      end, (store.threads[id] or {})._env)
-    end,
-  })
+  thread_ui().compose(thread_ui().message_opts(id, { text = text }))
 end
 
 function M.open()
