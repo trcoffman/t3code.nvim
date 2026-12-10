@@ -95,9 +95,28 @@ local renderers = {
     end
     return lines
   end,
-  assistant_message = function(item)
+  assistant_message = function(item, view)
     local lines = { "## Assistant" .. (item.streaming and " ▍" or ""), "" }
-    vim.list_extend(lines, util.lines(item.text))
+    local text = item.text or ""
+    local images = require("t3code.attachments")
+    if not item.streaming and images.can_display() then
+      -- An agent's image is a Markdown image whose path the server resolves, not always a file here:
+      -- a remote environment's, or one a bridge made up for an agent's reply. Point each
+      -- at a copy snacks.image can draw; until it arrives, name the file.
+      local thread = store.threads[view.thread_id]
+      text = text:gsub("!%[([^%]\n]*)%]%((<?)([^)>\n]+)>?%)", function(alt, bracket, target)
+        local path = bracket == "<" and target or target:match("^%S+") -- drop a `"title"`
+        if not path or path:match("^%a[%w+.-]*:") then
+          return nil -- a URL (https:, data:): snacks.image fetches it, or it isn't ours to resolve
+        end
+        local file = images.media_path(path, view.thread_id, thread and thread._env, function()
+          schedule_render(view)
+        end)
+        local name = alt ~= "" and alt or vim.fs.basename(path)
+        return file and ("![%s](%s)"):format(name, file) or ("󰋩 `%s`"):format(name)
+      end)
+    end
+    vim.list_extend(lines, util.lines(text))
     return lines
   end,
   reasoning = function(item)

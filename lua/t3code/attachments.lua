@@ -113,12 +113,12 @@ end
 --- `assets.createUrl` link, then a GET with no token (the link's secret authorizes it). This is the
 --- only way to reach a remote environment's files, a bridge's among them, whose images
 --- live with its backing service rather than on disk.
----@param attachment { id: string, name: string|nil, mimeType: string|nil }
+---@param resource table an AssetResource: an `attachment`, or a `media-file` a reply's Markdown names
 ---@param env_id string
 ---@param file string where the copy goes
 ---@param key string
 ---@param on_ready fun()
-local function fetch(attachment, env_id, file, key, on_ready)
+local function fetch(resource, env_id, file, key, on_ready)
   local t3 = require("t3code")
   local function fail(why)
     fetching[key], failed_at[key] = nil, os.time()
@@ -128,15 +128,7 @@ local function fetch(attachment, env_id, file, key, on_ready)
     end
   end
   fetching[key] = true
-  t3.request("assets.createUrl", {
-    resource = {
-      _tag = "attachment",
-      attachmentId = attachment.id,
-      fileName = attachment.name,
-      mimeType = attachment.mimeType,
-      disposition = "inline",
-    },
-  }, function(err, link)
+  t3.request("assets.createUrl", { resource = resource }, function(err, link)
     if err or not (link and link.relativeUrl) then
       return fail(err and err.message or "no link returned")
     end
@@ -184,7 +176,40 @@ function M.image_path(attachment, env_id, on_ready)
     return file
   end
   if not fetching[key] and os.time() - (failed_at[key] or 0) >= RETRY_S then
-    fetch(attachment, env_id, file, key, on_ready)
+    fetch({
+      _tag = "attachment",
+      attachmentId = attachment.id,
+      fileName = attachment.name,
+      mimeType = attachment.mimeType,
+      disposition = "inline",
+    }, env_id, file, key, on_ready)
+  end
+end
+
+--- A file holding an image a reply's Markdown points at. On this machine a path that is already on
+--- disk is drawn as it is; any other path (a remote environment's file, or one a bridge
+--- made up for an agent's image) is fetched as the desktop app does, an `assets.createUrl` link for
+--- a `media-file`, into Neovim's cache. Returns nil while that fetch runs, and calls `on_ready` once
+--- the file is there.
+---@param path string
+---@param thread_id string
+---@param env_id string|nil  default: this machine
+---@param on_ready fun()
+---@return string|nil
+function M.media_path(path, thread_id, env_id, on_ready)
+  local envs = require("t3code.envs")
+  env_id = env_id or envs.LOCAL
+  if env_id == envs.LOCAL and read_size(vim.fs.normalize(path)) > 0 then
+    return path
+  end
+  local key = env_id .. "-" .. vim.fn.sha256(thread_id .. "\0" .. path):sub(1, 32)
+  local ext = (path:match("%.(%w+)$") or "png"):lower()
+  local file = vim.fs.joinpath(cache_dir(), key:gsub("[^%w._-]", "_") .. "." .. ext)
+  if read_size(file) > 0 then
+    return file
+  end
+  if not fetching[key] and os.time() - (failed_at[key] or 0) >= RETRY_S then
+    fetch({ _tag = "media-file", threadId = thread_id, path = path }, env_id, file, key, on_ready)
   end
 end
 
