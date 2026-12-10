@@ -26,6 +26,10 @@ check(forge.status_kind({ sourceControlProvider = { kind = "gitlab" } }) == "git
 
 local links = forge.links({ pullRequests = { gh, gl, gh, { url = "x", number = 1, source = "stack-dismissed" } } })
 check(#links == 2, "links drop duplicates and dismissed stack members")
+local branch_mr = { number = 841, repository = "g/p", url = "https://gitlab.com/g/p/-/merge_requests/841" }
+check(forge.links({ pullRequests = {}, branchPullRequest = branch_mr })[1] == branch_mr, "a branch's own request counts as a link")
+check(#forge.links({ pullRequests = { branch_mr }, branchPullRequest = branch_mr }) == 1, "a branch request already linked is not listed twice")
+check(#forge.links({ branchPullRequest = vim.NIL, linkedPullRequest = vim.NIL }) == 0, "null links are skipped")
 
 -- Stub the plugins.
 local octo_opened, gitlab_opened

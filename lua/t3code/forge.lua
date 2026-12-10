@@ -22,8 +22,14 @@ function M.links(thread)
     end
   end
   local legacy = thread.linkedPullRequest
-  if legacy and not seen[legacy.url] then
+  if legacy and legacy ~= vim.NIL and not seen[legacy.url] then
+    seen[legacy.url] = true
     out[#out + 1] = legacy
+  end
+  -- The open request the server found for the thread's branch, which no one linked by hand.
+  local branch = thread.branchPullRequest
+  if branch and branch ~= vim.NIL and not seen[branch.url] then
+    out[#out + 1] = branch
   end
   return out
 end

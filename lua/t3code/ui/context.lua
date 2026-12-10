@@ -174,7 +174,65 @@ local function open_pr(link)
   require("t3code.forge").open_link(link, store.threads[thread_id])
 end
 
-local function render()
+--- Names the checkout the way the desktop does: its branch; else, in jj, the thread's revset (in a
+--- megamerge the working copy's bookmark is the merge, not this thread's stack); else the bookmark.
+---@param st table|nil vcs status
+---@param revset string|nil
+---@return string|nil
+local function ref_label(st, revset)
+  if not st then
+    return revset
+  end
+  if type(st.refName) == "string" then
+    return st.refName
+  end
+  local jj = st.vcs and st.vcs.kind == "jj" and st.vcs or nil
+  if not jj then
+    return nil
+  end
+  if revset then
+    return revset
+  end
+  local bookmark = type(jj.bookmarks) == "table" and jj.bookmarks[1] or nil
+  local change = type(jj.changeId) == "string" and jj.changeId or nil
+  if bookmark and change then
+    return ("%s (%s)"):format(bookmark, change)
+  end
+  return bookmark or change
+end
+
+local render
+
+local summaries = {} ---@type table<string, table|false>  by URL; false while asking or after a failure
+
+--- Title and state of a link that came without a snapshot (a branch's request), read once from the host.
+---@return table|nil snapshot { title, state, isDraft }
+local function summary(link, thread)
+  local cached = summaries[link.url]
+  if cached ~= nil then
+    return cached or nil
+  end
+  local project_id = link.projectId or thread.projectId
+  if not (link.repository and link.number and project_id) then
+    return nil
+  end
+  summaries[link.url] = false
+  require("t3code").request("pullRequests.summary", {
+    projectId = project_id,
+    repository = link.repository,
+    number = link.number,
+    host = link.host,
+    allowStale = true,
+  }, function(err, result)
+    if not err and type(result) == "table" then
+      summaries[link.url] = { title = result.title, state = result.state, isDraft = result.isDraft }
+      render()
+    end
+  end, thread._env)
+  return nil
+end
+
+render = function()
   if not buf or not vim.api.nvim_buf_is_valid(buf) then
     return
   end
@@ -242,10 +300,7 @@ local function render()
       add(rule, "Comment")
     end
 
-    local branch = status and status.refName
-    if status and status.vcs and status.vcs.kind == "jj" then
-      branch = (status.vcs.bookmarks[1]) or ("@ " .. (status.vcs.changeId or "?"))
-    end
+    local branch = ref_label(status, thread.vcsScope and thread.vcsScope.revset)
     branch = branch or thread.branch or (status_err and "unavailable") or "…"
     add("  󰘬  " .. branch, "Special")
     if status and status.aheadCount and status.aheadCount > 0 then
@@ -259,7 +314,7 @@ local function render()
       prs[#prs + 1] = { number = branch_pr.number, url = branch_pr.url, snapshot = { state = branch_pr.state } }
     end
     for _, link in ipairs(prs) do
-      local snapshot = link.snapshot
+      local snapshot = link.snapshot ~= vim.NIL and link.snapshot or summary(link, thread)
       local state = snapshot and (snapshot.isDraft and "draft" or snapshot.state) or ""
       local kind = forge.kind(link)
       add(spread(("  %s  %s %s"):format(forge.icon(kind), forge.noun(kind), forge.ref(link)), state), "Function", function()
