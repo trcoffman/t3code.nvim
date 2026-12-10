@@ -199,4 +199,61 @@ do
   t3.request, thread_ui.compose, pickers.pick, t3.launch, pickers.when_ready = request, compose, pick, launch, when_ready
 end
 
+do -- the thread panel comes and goes with the screen's width, as when a kitty split opens beside nvim
+  local context_buf = require("t3code.ui.context").buffer()
+  local function panel() -- docked: the floating panel shows the same buffer
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_get_buf(w) == context_buf and vim.api.nvim_win_get_config(w).relative == "" then return true end
+    end
+    return false
+  end
+  local function resize(columns)
+    vim.o.columns = columns
+    vim.api.nvim_exec_autocmds("VimResized", {})
+    vim.wait(50)
+  end
+  local wide = vim.o.columns
+  resize(160)
+  t3.open("A")
+  check(panel(), "a wide screen shows the thread panel")
+  local focused = vim.api.nvim_get_current_win()
+  resize(100)
+  check(not panel(), "narrowing the screen below 120 columns hides it")
+  check(vim.api.nvim_get_current_win() == focused, "and the thread keeps the focus")
+  resize(160)
+  check(panel(), "widening it again brings the panel back")
+  check(vim.api.nvim_get_current_win() == focused, "still without moving the focus")
+
+  -- Too narrow to dock it, the panel floats over the thread when asked for.
+  local layout = require("t3code.ui.layout")
+  local function float()
+    local win = vim.api.nvim_get_current_win()
+    return vim.api.nvim_win_get_config(win).relative ~= "" and vim.api.nvim_win_get_buf(win) == context_buf
+  end
+  local function floats()
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_get_config(w).relative ~= "" then return true end
+    end
+    return false
+  end
+  resize(100)
+  vim.cmd("normal gc")
+  check(float() and not panel(), "gc on a narrow screen floats the panel and focuses it")
+  vim.api.nvim_set_current_win(focused)
+  vim.wait(50)
+  check(not floats(), "leaving the float puts it away")
+  vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "mx", false)
+  check(float(), "<Tab> floats it too")
+  vim.cmd("normal q")
+  check(not floats() and vim.api.nvim_get_current_win() == focused, "q in the float puts it away and returns to the thread")
+  vim.cmd("normal gc")
+  vim.cmd("normal gc")
+  check(not floats() and vim.api.nvim_get_current_win() == focused, "and so does gc")
+  vim.cmd("normal gc")
+  resize(160)
+  check(not floats() and panel() and vim.api.nvim_get_current_win() == focused, "widening the screen docks the panel in the float's place")
+  check(not layout.is_context_float(vim.api.nvim_get_current_win()), "with nothing left floating")
+  resize(wide)
+end
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

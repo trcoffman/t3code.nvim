@@ -58,7 +58,7 @@ require("t3code").setup({
   model = nil,                -- { instanceId = "claude", model = "claude-haiku-4-5" } for new threads;
                               -- default: the project's, else what its latest thread used
   image_size = { width = 40, height = 12 }, -- how large sent images are drawn, in cells
-  context = true,             -- the thread panel at the right edge (needs 120+ columns)
+  context = true,             -- the thread panel at the right edge (docked at 120+ columns, floats on gc below)
   runtime_mode = "approval-required", -- "approval-required" | "auto-accept-edits" | "auto" | "full-access"
 })
 ```
@@ -166,7 +166,9 @@ Command output is folded in the transcript, as `▋ $ cmd (N lines)`; `za` opens
 Thread panel: the right edge shows where the thread runs, as the desktop app does: the machine,
 `Edit checkout`, the project's actions, the branch, the pull request (or `Push & create PR`), and
 the changed files with their line counts. `<Tab>` in a thread moves into it, `<CR>` acts on a row,
-`gc` hides or shows it. `Push & create PR` asks before it commits and pushes.
+`gc` hides or shows it. Below 120 columns (a split beside nvim, say) the panel steps aside for the
+thread; `gc` or `<Tab>` then floats it over the thread's right edge, and leaving it, `q` or `<Esc>`
+puts it away. `Push & create PR` asks before it commits and pushes.
 
 Lineage: subagents are not listed in the sidebar or pickers. The thread panel lists the open
 thread's subagents and forks (and its parent, marked `↑`) under `Lineage`, with how many are

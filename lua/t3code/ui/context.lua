@@ -461,10 +461,24 @@ function M.set_keymaps()
   map("e", edit_checkout, "edit the checkout")
   map("r", M.refresh, "refresh")
   map("q", function()
-    if not require("t3code.ui.layout").focus_sidebar() then
+    local layout = require("t3code.ui.layout")
+    if layout.is_context_float(vim.api.nvim_get_current_win()) then
+      layout.close_context_float()
+    elseif not layout.focus_sidebar() then
       vim.cmd("close")
     end
-  end, "back to the sidebar")
+  end, "back to the sidebar, or put the floating panel away")
+  -- In the floating panel a narrow screen gets, these put it away too; the docked panel keeps them.
+  for _, lhs in ipairs({ "<Esc>", "gc" }) do
+    vim.keymap.set("n", lhs, function()
+      local layout = require("t3code.ui.layout")
+      if layout.is_context_float(vim.api.nvim_get_current_win()) then
+        layout.close_context_float()
+      else
+        vim.api.nvim_feedkeys(vim.keycode(lhs), "n", false)
+      end
+    end, { buffer = buf, nowait = true, desc = "T3: put the floating panel away" })
+  end
   require("t3code.ui.mouse").on_click(buf, function(at)
     local action = at.below == 0 and rows[at.line]
     if action then
