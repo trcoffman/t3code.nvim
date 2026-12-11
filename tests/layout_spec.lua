@@ -256,4 +256,26 @@ do -- the thread panel comes and goes with the screen's width, as when a kitty s
   resize(wide)
 end
 
+do -- <C-b> on a pull request in the thread panel opens it in the browser
+  local url = "https://github.com/o/r/pull/12"
+  store.threads.A.pullRequests = { { number = 12, url = url, repository = "o/r", snapshot = { state = "open", title = "Fix it" } } }
+  local context = require("t3code.ui.context")
+  context.set_thread("A")
+  local win = vim.api.nvim_open_win(context.buffer(), true, { split = "right" })
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  local opened = {}
+  local ui_open = vim.ui.open
+  vim.ui.open = function(u) opened[#opened + 1] = u end
+  for lnum, line in ipairs(lines) do
+    if line:find("PR #12", 1, true) or line:find("Fix it", 1, true) or line:find("Changes", 1, true) then
+      vim.api.nvim_win_set_cursor(win, { lnum, 0 })
+      vim.api.nvim_feedkeys(vim.keycode("<C-b>"), "mx", false)
+    end
+  end
+  vim.ui.open = ui_open
+  check(#opened == 2 and opened[1] == url and opened[2] == url, "<C-b> on the PR's rows opens its URL, and on other rows does nothing")
+  vim.api.nvim_win_close(win, true)
+  store.threads.A.pullRequests = nil
+end
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

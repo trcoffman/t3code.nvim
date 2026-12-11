@@ -166,9 +166,10 @@ Command output is folded in the transcript, as `▋ $ cmd (N lines)`; `za` opens
 Thread panel: the right edge shows where the thread runs, as the desktop app does: the machine,
 `Edit checkout`, the project's actions, the branch, the pull request (or `Push & create PR`), and
 the changed files with their line counts. `<Tab>` in a thread moves into it, `<CR>` acts on a row,
-`gc` hides or shows it. Below 120 columns (a split beside nvim, say) the panel steps aside for the
-thread; `gc` or `<Tab>` then floats it over the thread's right edge, and leaving it, `q` or `<Esc>`
-puts it away. `Push & create PR` asks before it commits and pushes.
+`<C-b>` on a pull or merge request opens it in the browser (as octo.nvim's does), `gc` hides or
+shows it. Below 120 columns (a split beside nvim, say) the panel steps aside for the thread; `gc`
+or `<Tab>` then floats it over the thread's right edge, and leaving it, `q` or `<Esc>` puts it
+away. `Push & create PR` asks before it commits and pushes.
 
 Lineage: subagents are not listed in the sidebar or pickers. The thread panel lists the open
 thread's subagents and forks (and its parent, marked `↑`) under `Lineage`, with how many are

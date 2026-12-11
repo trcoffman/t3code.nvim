@@ -14,6 +14,7 @@ local thread_id ---@type string|nil
 local status ---@type table|nil  the last vcs.refreshStatus result for the thread's checkout
 local status_err ---@type string|nil
 local rows = {} ---@type table<integer, fun()>
+local urls = {} ---@type table<integer, string>  the pull or merge request on each of its rows
 local refresh_timer ---@type uv.uv_timer_t|nil
 local last_thread_status ---@type string|nil
 
@@ -237,7 +238,7 @@ render = function()
     return
   end
   local lines, marks = {}, {}
-  rows = {}
+  rows, urls = {}, {}
   local function add(text, hl, action)
     lines[#lines + 1] = text
     if hl then
@@ -320,6 +321,7 @@ render = function()
       add(spread(("  %s  %s %s"):format(forge.icon(kind), forge.noun(kind), forge.ref(link)), state), "Function", function()
         open_pr(link)
       end)
+      urls[#lines] = link.url
       if snapshot and snapshot.title then
         local title = snapshot.title:gsub("%s+", " ")
         local room = M.WIDTH - 7
@@ -329,6 +331,7 @@ render = function()
         add("     " .. title, "Comment", function()
           open_pr(link)
         end)
+        urls[#lines] = link.url
       end
     end
     if #prs == 0 then
@@ -458,6 +461,12 @@ function M.set_keymaps()
       action()
     end
   end, "do the row's action")
+  map("<C-b>", function()
+    local url = urls[vim.api.nvim_win_get_cursor(0)[1]]
+    if url then
+      vim.ui.open(url)
+    end
+  end, "open the pull/merge request under the cursor in the browser")
   map("e", edit_checkout, "edit the checkout")
   map("r", M.refresh, "refresh")
   map("q", function()
