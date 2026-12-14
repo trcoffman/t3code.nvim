@@ -4,7 +4,7 @@
 ---@field token string|nil    bearer token; default: cached, else minted with `token_cmd`
 ---@field token_cmd string[]|nil  command that prints a bearer token
 ---@field picker "auto"|"snacks"|"fzf-lua"|"select"
----@field model { instanceId: string, model: string }|nil model for new threads; default: the project's, else the latest thread's
+---@field model { instanceId: string, model: string, options: { id: string, value: string|boolean }[]|nil }|nil model for new threads; default: the project's, else the latest thread's
 ---@field context boolean|nil show the thread panel (host, branch, PR, changes) at the right; default true
 ---@field max_width integer|false|nil the thread's text at most this many columns wide; false fills its window; default 100
 ---@field padding integer|nil columns between the thread's text and the panels beside it, at most, before the rest of a wide screen is shared out; default 8

@@ -77,6 +77,92 @@ local settings = require("t3code.settings")
 check("summary uses the desktop labels", settings.summary({ model = thread_model, runtime_mode = "auto-accept-edits", interaction_mode = "plan" }) == "haiku · Auto-accept edits · Plan")
 check("summary escapes % for a winbar", settings.summary({ model = { instanceId = "x", model = "100%" }, runtime_mode = "auto", interaction_mode = "default" }, true) == "100%% · Auto")
 
+-- Effort: shown beside the model, changed on its own, and asked for after picking a model.
+do
+  local request, pickers = t3.request, require("t3code.pickers")
+  local pick, notify = pickers.pick, vim.notify
+  local function effort(id, default, extra)
+    local options = {}
+    for _, level in ipairs({ "low", "medium", "high" }) do
+      options[#options + 1] = { id = level, label = level:sub(1, 1):upper() .. level:sub(2), isDefault = level == default or nil }
+    end
+    vim.list_extend(options, extra or {})
+    return { id = id, type = "select", label = "Reasoning", options = options, promptInjectedValues = { "ultrathink" } }
+  end
+  local fast = { id = "fastMode", type = "boolean", label = "Fast Mode" }
+  local function model(slug, descriptors) return { slug = slug, name = slug:upper(), capabilities = { optionDescriptors = descriptors } } end
+  t3.request = function(_, _, cb)
+    cb(nil, { providers = {
+      { instanceId = "claude", enabled = true, installed = true, models = {
+        model("opus", { effort("effort", "medium", { { id = "ultrathink", label = "Ultrathink" }, { id = "max", label = "Max" } }), fast }),
+        model("sonnet", { effort("effort", "high") }),
+        model("haiku", {}),
+        model("bare", { effort("effort", nil) }),
+      } },
+      { instanceId = "codex", enabled = true, installed = true, models = { model("sol", { effort("reasoningEffort", "low") }) } },
+    } })
+  end
+  settings.reset()
+  settings.load(function() end)
+
+  --- Answers each picker in turn with the item whose label has `answers[n]`; nil leaves it.
+  local function drive(answers, start)
+    local shown, got = {}, {}
+    pickers.pick = function(opts)
+      shown[#shown + 1] = opts
+      for _, item in ipairs(opts.items) do
+        if answers[#shown] and item.label:find(answers[#shown], 1, true) then return opts.on_select(item.value) end
+      end
+    end
+    start(function(selection) got[#got + 1] = selection end)
+    return shown, got
+  end
+  local opus = { instanceId = "claude", model = "opus", options = { { id = "effort", value = "max" }, { id = "fastMode", value = true } } }
+  local function summary(selection) return settings.summary({ model = selection, runtime_mode = "auto", interaction_mode = "default" }) end
+
+  check("the summary shows the chosen effort", summary(opus) == "OPUS · Max · Auto", summary(opus))
+  check("the summary shows the model's default effort", summary({ instanceId = "claude", model = "sonnet" }) == "SONNET · High · Auto")
+  check("a model without effort shows none", summary({ instanceId = "claude", model = "haiku" }) == "HAIKU · Auto")
+
+  local shown, got = drive({ "High" }, function(cb) settings.pick_effort(opus, cb) end)
+  local labels = vim.tbl_map(function(item) return item.label end, shown[1].items)
+  check("the effort picker marks the current and default levels, without prompt-only ones",
+    vim.deep_equal(labels, { "  Low", "  Medium  (default)", "  High", "● Max" }) and shown[1].items[4].current, vim.inspect(labels))
+  check("changing the effort keeps the model and its other options", #got == 1 and vim.deep_equal(got[1], {
+    instanceId = "claude", model = "opus", options = { { id = "fastMode", value = true }, { id = "effort", value = "high" } },
+  }), vim.inspect(got))
+  check("the selection it started from is left alone", opus.options[1].value == "max")
+
+  shown, got = drive({ "SOL", "Medium" }, function(cb) settings.pick_model(opus, cb) end)
+  check("picking a model asks for its effort", #shown == 2 and shown[2].title == "Effort for SOL")
+  check("another provider's options are not carried over, and the effort follows the model", vim.deep_equal(got, {
+    { instanceId = "codex", model = "sol" },
+    { instanceId = "codex", model = "sol", options = { { id = "reasoningEffort", value = "medium" } } },
+  }), vim.inspect(got))
+
+  shown, got = drive({ "SONNET" }, function(cb)
+    settings.pick_model({ instanceId = "claude", model = "opus", options = { { id = "effort", value = "low" }, { id = "fastMode", value = true } } }, cb)
+  end)
+  check("leaving the effort picker keeps the model, with the options it takes", #shown == 2 and vim.deep_equal(got, {
+    { instanceId = "claude", model = "sonnet", options = { { id = "effort", value = "low" } } },
+  }), vim.inspect(got))
+  shown, got = drive({ "SONNET" }, function(cb) settings.pick_model(opus, cb) end)
+  check("an effort the new model lacks falls back to its default", vim.deep_equal(got, { { instanceId = "claude", model = "sonnet" } }))
+  shown, got = drive({ "OPUS", "Low" }, function(cb) settings.pick_model(opus, cb) end)
+  check("picking the same model only changes the effort", #shown == 2 and #got == 1 and got[1].model == "opus")
+  shown, got = drive({ "HAIKU" }, function(cb) settings.pick_model(opus, cb) end)
+  check("a model without effort asks nothing more", #shown == 1 and #got == 1)
+  shown = drive({ "BARE" }, function(cb) settings.pick_model(opus, cb) end)
+  check("a model that reports no default still asks", #shown == 2)
+
+  local told
+  vim.notify = function(text) told = text end
+  shown = drive({}, function(cb) settings.pick_effort({ instanceId = "claude", model = "haiku" }, cb) end)
+  check("changing the effort of a model without levels says so", #shown == 0 and told == "t3code: HAIKU has no effort levels", told)
+  t3.request, pickers.pick, vim.notify = request, pick, notify
+  settings.reset()
+end
+
 -- A file opened from T3 Code gets its own repository's root as the tab's directory.
 local repo = vim.fn.tempname()
 vim.fn.mkdir(repo .. "/.git", "p")

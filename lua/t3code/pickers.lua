@@ -11,6 +11,7 @@ local MIN_QUERY = 2 -- the server rejects shorter searches
 ---@field label string  what the picker shows and matches
 ---@field value any     passed to on_select
 ---@field preview string|nil  markdown for the preview pane
+---@field current boolean|nil  where the cursor starts, in a fixed list (snacks and fzf-lua)
 
 ---@class t3code.PickOpts
 ---@field title string
@@ -206,14 +207,22 @@ function M.pick(opts)
     spec.items = {}
     for i, item in ipairs(opts.items) do
       spec.items[i] = snacks_item(i, item)
+      if item.current then
+        spec.on_show = function(picker)
+          picker.list:set_target(i)
+        end
+      end
     end
     return require("snacks").picker.pick(vim.tbl_extend("force", spec, snacks_layout(opts.items)))
   end
   resolve(state, function(items)
     if which == "fzf-lua" then
-      local lines = {}
+      local lines, keymap = {}, nil
       for i, item in ipairs(items) do
         lines[i] = fzf_line(i, item.label)
+        if item.current then
+          keymap = { fzf = { load = ("pos(%d)"):format(i) } }
+        end
       end
       local actions = fzf_actions(function()
         return items
@@ -232,6 +241,7 @@ function M.pick(opts)
       return require("fzf-lua").fzf_exec(lines, {
         prompt = opts.title .. "> ",
         fzf_opts = fzf_opts,
+        keymap = keymap,
         actions = actions,
       })
     end

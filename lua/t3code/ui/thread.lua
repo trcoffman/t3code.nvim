@@ -751,7 +751,7 @@ end
 
 --- A scratch split for writing a message; `<C-s>` or `:w` sends it. With `queue`, `<M-s>` sends it
 --- as "queue" instead: after the agent's current turn rather than into it. With `settings`, the
---- winbar shows the model, access, and plan state, and `gm` `gM` `gP` change them.
+--- winbar shows the model, effort, access, and plan state, and `gm` `gE` `gM` `gP` change them.
 ---@param opts { title: string, on_send: fun(text: string, images: t3code.Attachment[], delivery: "steer"|"queue"), queue: boolean|nil, settings: { get: fun(): t3code.Settings, set: fun(field: string, value: any) }|nil, text: string[]|nil, cwd: string|nil, env: string|nil }
 function M.compose(opts)
   -- What `@` searches and whose commands `/` offers: this thread's, unless the caller says otherwise.
@@ -788,7 +788,7 @@ function M.compose(opts)
     end
     keys[#keys + 1] = { "<C-v>", "image" }
     if opts.settings then
-      keys[#keys + 1] = { { "gm", "gM", "gP" }, "settings" }
+      keys[#keys + 1] = { { "gm", "gE", "gM", "gP" }, "settings" }
     end
     keys[#keys + 1] = { "q", "cancel" }
     vim.wo[win].winbar = ("%%#Title# %s%s%s%%=%%#Comment#%s "):format(
@@ -1066,6 +1066,7 @@ local function set_keymaps(view)
     vim.list_extend(items, {
       { "Review changes…", key("D") },
       { "Model…", key("m") },
+      { "Effort…", key("E") },
       { "Access…", key("M") },
       { thread_settings().get().interaction_mode == "plan" and "Leave Plan mode" or "Plan mode", key("P") },
       { "Rename…", key("gR") },
@@ -1128,8 +1129,8 @@ function M.winbar()
   local request = thread and thread.pendingRuntimeRequest
   local keys = (request and request.kind == "user_input") and { { "a", "answer" }, { "d", "dismiss" }, { "<C-c>", "stop" } }
     or request and { { "a", "accept" }, { "A", "session" }, { "d", "decline" }, { "<C-c>", "stop" } }
-    or { { "i", "write" }, { { "m", "M", "P" }, "settings" }, { "D", "changes" }, { "q", "back" } }
-  -- The model, access, and Plan chips, and each key named on the right, are buttons.
+    or { { "i", "write" }, { { "m", "E", "M", "P" }, "settings" }, { "D", "changes" }, { "q", "back" } }
+  -- The model, effort, access, and Plan chips, and each key named on the right, are buttons.
   local chips = thread and require("t3code.settings").summary(require("t3code").thread_settings(view.thread_id, view.chosen), true, thread._env, "") or ""
   local win = vim.api.nvim_get_current_win()
   -- In line with the text, past the padding the layout puts beside it.
@@ -1165,7 +1166,7 @@ function M.winbar()
   return left(title, with_branch) .. "%#Comment#%=" .. hints
 end
 
---- "i write · m M P settings" for a statusline, each key a button that presses it.
+--- "i write · m E M P settings" for a statusline, each key a button that presses it.
 ---@param hints { [1]: string|string[], [2]: string }[] the key (or keys) and what it does
 function M.key_hints(hints)
   local out = {}
@@ -1217,6 +1218,10 @@ function M.open(thread_id)
   end
   require("t3code.settings").load(function()
     vim.cmd("redrawstatus!")
+    -- The box under the transcript names the model and its effort too.
+    if views[thread_id] then
+      render(views[thread_id])
+    end
   end, (store.threads[thread_id] or {})._env)
 
   local buf = vim.api.nvim_create_buf(true, true)
@@ -1295,7 +1300,7 @@ function M.current_thread_id()
   return last_shown and views[last_shown] and last_shown or nil
 end
 
---- Reads and changes a thread's model, access, and Plan state. A choice shows at once and clears
+--- Reads and changes a thread's model (with its effort), access, and Plan state. A choice shows at once and clears
 --- when the thread shell catches up.
 ---@param thread_id string
 ---@return { get: fun(): t3code.Settings, set: fun(field: string, value: any) }

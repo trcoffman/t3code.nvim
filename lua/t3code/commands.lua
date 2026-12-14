@@ -21,6 +21,10 @@ local function commands()
   local function controls(id)
     return thread_ui().controls(id)
   end
+  --- The open thread's environment, whose providers the pickers offer.
+  local function thread_env()
+    return (store.threads[thread_ui().current_thread_id()] or {})._env
+  end
   local function approval_pending(_, thread)
     local request = thread and thread.pendingRuntimeRequest
     return request ~= nil and request.kind ~= "user_input"
@@ -82,11 +86,15 @@ local function commands()
 
     { id = "model", label = "Model: change…", when = has_thread, run = function()
       local c = controls(thread_ui().current_thread_id())
-      settings.pick_model(c.get().model, function(selection) c.set("model", selection) end)
+      settings.pick_model(c.get().model, function(selection) c.set("model", selection) end, thread_env())
+    end },
+    { id = "effort", label = "Effort: change…", when = has_thread, run = function()
+      local c = controls(thread_ui().current_thread_id())
+      settings.pick_effort(c.get().model, function(selection) c.set("model", selection) end, thread_env())
     end },
     { id = "access", label = "Access: change…", when = has_thread, run = function()
       local c = controls(thread_ui().current_thread_id())
-      settings.pick_runtime_mode(c.get().runtime_mode, c.get().model, function(mode) c.set("runtime_mode", mode) end)
+      settings.pick_runtime_mode(c.get().runtime_mode, c.get().model, function(mode) c.set("runtime_mode", mode) end, thread_env())
     end },
     { id = "plan", label = "Plan mode: toggle", when = has_thread, run = function()
       local c = controls(thread_ui().current_thread_id())

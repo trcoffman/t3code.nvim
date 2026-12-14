@@ -55,7 +55,8 @@ require("t3code").setup({
   token_cmd = nil,            -- command that prints a token; default: t3 auth session issue --token-only
   picker = "auto",            -- "auto" | "snacks" | "fzf-lua" | "select"
   environments = nil,         -- remote servers, see "Remote environments"
-  model = nil,                -- { instanceId = "claude", model = "claude-haiku-4-5" } for new threads;
+  model = nil,                -- { instanceId = "claudeAgent", model = "claude-opus-5-5",
+                              --   options = { { id = "effort", value = "high" } } } for new threads;
                               -- default: the project's, else what its latest thread used
   image_size = { width = 40, height = 12 }, -- how large sent images are drawn, in cells
   context = true,             -- the thread panel at the right edge (docked when the text fits beside it, floats on gc below)
@@ -160,11 +161,13 @@ current turn, and `<M-s>` queues the message for after it instead), `<C-c>` inte
 accept, accept for the session, or decline a pending request, `gp` pull or merge request, `gr` jj revset, `gu` up to the parent thread (a subagent's, or the one a fork came from),
 `r` refresh, `q` back to the sidebar.
 
-Like the desktop composer, the winbar and the box under the transcript show the model, the
-access level (Supervised, Auto-accept edits, Auto, Full access), and Plan mode. `m` picks the
-model, `M` the access level, `P` toggles Plan; these change the thread itself. In the compose
-window the same choices are `gm`, `gM`, `gP`, and for a new thread they apply to the thread it
-starts. The model list comes from the server, so it matches the providers you have set up.
+Like the desktop composer, the winbar and the box under the transcript show the model, its
+effort (for models that have levels), the access level (Supervised, Auto-accept edits, Auto, Full
+access), and Plan mode. `m` picks the model and then its effort, `E` the effort alone, `M` the access
+level, `P` toggles Plan; these change the thread itself. Leaving the effort picker keeps the model you
+picked, at the effort you had if the model takes it and its default if not. In the compose window the
+same choices are `gm`, `gE`, `gM`, `gP`, and for a new thread they apply to the thread it starts. The
+model list and effort levels come from the server, so they match the providers you have set up.
 
 Images: in the compose window `<C-v>` attaches the image on your clipboard (it types `[Image #1]`
 where the cursor is, as Claude Code does) and `ga` attaches an image file. Terminals do not pass
@@ -269,11 +272,11 @@ With Neovim's `'mouse'` option on for Normal mode (the default), the tab works w
   each `` `a` accept ``-style key, and each numbered option, is a button. Double click still selects
   a word, for copying.
 - **The box under the transcript.** Clicking it opens the composer; while a request waits on you, its
-  `a`, `A`, and `d` are buttons instead. The model and access chips open their pickers, and Plan
-  toggles.
+  `a`, `A`, and `d` are buttons instead. The model, effort, and access chips open their pickers, and
+  Plan toggles.
 - **Winbars.** Every key named on the right of a thread's or the composer's winbar (`i write`,
-  `D changes`, `<C-s> send`, `<M-s> queue`, `q cancel`, …) is a button, and so are the model, access, and Plan
-  chips. Right-click a thread for the same actions as a menu.
+  `D changes`, `<C-s> send`, `<M-s> queue`, `q cancel`, …) is a button, and so are the model, effort,
+  access, and Plan chips. Right-click a thread for the same actions as a menu.
 - **Thread panel.** Clicking a row does what `<CR>` on it does.
 
 ## New threads
@@ -328,7 +331,7 @@ keys = {
 }
 ```
 
-Ids: `palette threads search archived new sidebar filter-projects filter-envs filter-clear write stop group model access plan diff diff-all history
+Ids: `palette threads search archived new sidebar filter-projects filter-envs filter-clear write stop group model effort access plan diff diff-all history
 revset pr panel restart`. Thread actions need an open thread. `send_context` opens the composer with the
 selection (or current line) quoted with its file and line range.
 
