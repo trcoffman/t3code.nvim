@@ -20,6 +20,17 @@ local commands = {
     nargs = "*",
     desc = "Pick the open thread's jj revset, or set the one given",
   },
+  T3Rename = {
+    fn = function(args)
+      local id = require("t3code.ui.thread").current_thread_id()
+      if not id then
+        return vim.notify("t3code: open a thread first", vim.log.levels.INFO)
+      end
+      require("t3code.organize").rename(id, args.args ~= "" and args.args or nil)
+    end,
+    nargs = "*",
+    desc = "Rename the open thread: to the title given, or asking for one",
+  },
   T3PR = {
     fn = function(args)
       local id = require("t3code.ui.thread").current_thread_id()

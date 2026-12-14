@@ -1,6 +1,6 @@
--- Moving a thread between the sidebar's sections: settle, snooze, pin. Each toggles, so the same
--- key undoes it. Archiving is left to the desktop app (one stray key hid a thread here); this side
--- only brings a thread back.
+-- Renaming a thread, and moving it between the sidebar's sections: settle, snooze, pin. Each move
+-- toggles, so the same key undoes it. Archiving is left to the desktop app (one stray key hid a
+-- thread here); this side only brings a thread back.
 local store = require("t3code.store")
 
 local M = {}
@@ -43,6 +43,45 @@ function M.unarchive(thread_id)
   if thread and thread.archived then
     require("t3code").dispatch({ type = "thread.unarchive", threadId = thread_id })
   end
+end
+
+--- Renames a thread to `title`, or asks for the new title, starting from the current one.
+---@param thread_id string
+---@param title string|nil
+function M.rename(thread_id, title)
+  local thread = thread_of(thread_id)
+  if not thread then
+    return
+  end
+  local current = vim.trim((thread.title or ""):gsub("%s+", " "))
+  local function rename(input)
+    if not input then
+      return -- cancelled
+    end
+    local new = vim.trim(input)
+    if new == "" then
+      return vim.notify("t3code: a thread's title cannot be empty", vim.log.levels.WARN)
+    end
+    if new == current then
+      return
+    end
+    -- The shell stream brings a live thread's new title. An archived thread's change arrives there
+    -- as `thread.removed`, before or after this answer: keep the record and title it here.
+    thread = store.threads[thread_id] or thread -- the stream may have replaced it meanwhile
+    thread._keep = thread.archived
+    require("t3code").dispatch({ type = "thread.metadata.update", threadId = thread_id, title = new }, function(err)
+      if err then
+        thread._keep = nil
+      elseif thread.archived and store.threads[thread_id] == thread then
+        thread.title = new
+        store.apply({ kind = "thread.updated", thread = thread, location = "archive" }, thread._env)
+      end
+    end)
+  end
+  if title then
+    return rename(title)
+  end
+  vim.ui.input({ prompt = "Thread title: ", default = current }, rename)
 end
 
 local function utc(epoch)
@@ -95,7 +134,7 @@ function M.snooze(thread_id)
   })
 end
 
---- Binds `gs` settle, `gz` snooze, `gk` keep (pin) on a buffer.
+--- Binds `gs` settle, `gz` snooze, `gk` keep (pin), `gR` rename on a buffer.
 ---@param buf integer
 ---@param thread_at fun(): string|nil the thread the keys act on
 function M.map(buf, thread_at)
@@ -110,6 +149,7 @@ function M.map(buf, thread_at)
   map("gs", M.settle, "settle or unsettle the thread")
   map("gz", M.snooze, "snooze the thread, or wake it")
   map("gk", M.pin, "pin or unpin the thread")
+  map("gR", M.rename, "rename the thread")
 end
 
 return M

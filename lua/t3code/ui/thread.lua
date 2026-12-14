@@ -791,6 +791,7 @@ local function set_keymaps(view)
       { "Model…", key("m") },
       { "Access…", key("M") },
       { thread_settings().get().interaction_mode == "plan" and "Leave Plan mode" or "Plan mode", key("P") },
+      { "Rename…", key("gR") },
     })
     if #require("t3code.forge").links(thread) > 0 then
       items[#items + 1] = { "Open pull/merge request", key("gp") }

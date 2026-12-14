@@ -108,6 +108,11 @@ function M.apply(item, env)
     item.thread._env = env
     M.threads[item.thread.id] = item.thread
   elseif kind == "thread.removed" then
+    local known = M.threads[item.threadId]
+    if known and known._keep then
+      known._keep = nil -- an archived thread that was renamed, not removed (see `organize.rename`)
+      return
+    end
     M.threads[item.threadId] = nil
   else
     return

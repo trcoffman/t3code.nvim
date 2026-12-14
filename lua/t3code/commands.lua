@@ -58,6 +58,7 @@ local function commands()
     { id = "stop", label = "Run: stop", when = function(_, thread) return thread ~= nil and thread.activeRunId ~= nil end, run = function()
       t3.interrupt(thread_ui().current_thread_id())
     end },
+    { id = "rename", label = "Thread: rename…", when = has_thread, run = function() require("t3code.organize").rename(thread_ui().current_thread_id()) end },
     { id = "settle", label = "Thread: settle or unsettle", when = has_thread, run = function() require("t3code.organize").settle(thread_ui().current_thread_id()) end },
     { id = "snooze", label = "Thread: snooze or wake", when = has_thread, run = function() require("t3code.organize").snooze(thread_ui().current_thread_id()) end },
     { id = "pin", label = "Thread: pin or unpin", when = has_thread, run = function() require("t3code.organize").pin(thread_ui().current_thread_id()) end },

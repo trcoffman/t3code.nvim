@@ -128,6 +128,7 @@ it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitla
 | `:T3Search [text]` | Search every thread's messages, live, on the server |
 | `:T3New` | Start a thread: pick the project (the current directory's is listed first), then where it runs (see [New threads](#new-threads)), then write the prompt |
 | `:T3Send[!] [text]` | Message the open thread; no text opens a compose buffer. While the agent works the message steers its turn; `!` queues it for after the turn instead |
+| `:T3Rename [title]` | Rename the open thread; no title asks for one, starting from the current one |
 | `:T3Interrupt` | Interrupt the open thread's run |
 | `:T3Diff` | Pick which of the thread's changes to review in diffview |
 | `:T3Revset [revset]` | Pick the thread's jj revset, or set the one given |
@@ -194,7 +195,8 @@ way and nothing waits on you), Snoozed, and Settled. `<CR>` or `l` on a section 
 Settled start folded. A section lists 15 threads; `<CR>` on "… N more" shows the rest, and "▴ show fewer" (or folding the section) goes back to 15. Each thread takes two lines: the full title, then (when it needs an approval or answer) "needs you", its pull requests (`#123 #124`, coloured by open, merged, closed or draft, with `+N` past two), its project if you have more than one, and its age. `j` and `k` move between threads.
 
 Sidebar: `<CR>` open or fold, `n` new thread (the project of the thread under the cursor is listed first), `/` search, `fp` filter by project, `fe` filter by environment,
-`F` clear the filters, `R` redraw, `q` close the tab.
+`F` clear the filters, `R` redraw, `q` close the tab. On a thread, here or opened: `gR` rename, `gk` pin, `gz` snooze, `gs` settle; the
+last three undo themselves.
 
 Filters: `fp` and `fe` open a checklist of projects or environments, each with its thread count. Every tick applies at
 once, so the sidebar behind the picker follows; "Done" closes it, "Show all" clears that filter. Nothing ticked lists
@@ -209,7 +211,7 @@ With Neovim's `'mouse'` option on for Normal mode (the default), the tab works w
 
 - **Sidebar.** Clicking a thread (either of its lines) opens it; clicking a section header folds or
   unfolds it, and "… N more", "▴ show fewer" and the "Showing …" filter line do what `<CR>` does. A
-  double click acts once. Right-click a thread to open it, start a thread in its project, pin,
+  double click acts once. Right-click a thread to open it, start a thread in its project, rename, pin,
   snooze, or settle it, or open its pull request; anywhere else for new thread, search, and filters.
 - **Thread.** Clicking a folded command opens it and clicking its first line folds it again. Clicking
   a changed file (`✎`) opens it, a checkpoint opens the diff picker, and in an approval or question

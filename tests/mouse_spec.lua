@@ -189,6 +189,56 @@ lua("_G.calls = {}")
 click(lua("return _G.winbar_at(...)", thread, "D changes"))
 check(lua("return _G.called('diff') ~= nil"), "the thread winbar's `D changes` is a button")
 
+-- Renaming
+local function renamed(code)
+  lua("_G.calls, _G.prompt = {}, nil " .. code)
+  -- Only the command: the callback beside it cannot cross the socket.
+  return lua("return (_G.called('dispatch') or {})[2] or false")
+end
+lua([[
+  vim.ui.input = function(opts, cb) _G.prompt = opts.default cb(_G.answer) end
+  vim.notify = function() end
+]])
+local rename = renamed("_G.answer = '  Alpha two ' vim.api.nvim_feedkeys('gR', 'x', false)")
+check(rename and rename.type == "thread.metadata.update" and rename.threadId == "A" and rename.title == "Alpha two", "`gR` in a thread renames it")
+check(lua("return _G.prompt") == "Alpha", "the rename prompt starts from the current title")
+rename = renamed("vim.cmd('T3Rename A new title')")
+check(rename and rename.title == "A new title" and lua("return _G.prompt == nil"), "`:T3Rename <title>` renames without asking")
+check(not renamed("_G.answer = nil vim.cmd('T3Rename')"), "cancelling the prompt renames nothing")
+check(not renamed("_G.answer = '  ' vim.cmd('T3Rename')"), "an empty title renames nothing")
+check(not renamed("_G.answer = 'Alpha' vim.cmd('T3Rename')"), "an unchanged title renames nothing")
+rename = renamed([[
+  _G.answer = "Bravo two"
+  local buf = _G.sidebar()
+  vim.api.nvim_win_call(vim.fn.bufwinid(buf), function()
+    vim.fn.search("Bravo")
+    vim.fn.maparg("gR", "n", false, true).callback()
+  end)
+]])
+check(rename and rename.threadId == "B" and rename.title == "Bravo two", "`gR` in the sidebar renames the thread under the cursor")
+-- The stream reports a change to an archived thread as its removal, on either side of the answer.
+local archived = lua([[
+  local t3, store, out = require("t3code"), require("t3code.store"), {}
+  local dispatch = t3.dispatch
+  local removed = { kind = "thread.removed", threadId = "Z" }
+  for _, order in ipairs({ "before", "after", "failed" }) do
+    store.threads.Z = { id = "Z", projectId = "p1", title = "Zulu", status = "idle", archived = true }
+    t3.dispatch = function(_, cb)
+      if order == "failed" then return cb({ message = "no" }) end
+      if order == "before" then store.apply(removed) end
+      cb(nil, {})
+      if order == "after" then store.apply(removed) end
+    end
+    require("t3code.organize").rename("Z", "Zed")
+    out[#out + 1] = (store.threads.Z or {}).title or "gone"
+    store.apply(removed)
+    out[#out + 1] = store.threads.Z and "kept" or "gone"
+  end
+  t3.dispatch = dispatch
+  return table.concat(out, " ")
+]])
+check(archived == "Zed gone Zed gone Zulu gone", "renaming an archived thread keeps it, and a later removal still drops it: " .. archived)
+
 -- Thread panel
 local context = lua("return require('t3code.ui.context').buffer()")
 click(lua("return _G.where(...)", context, "Child"))

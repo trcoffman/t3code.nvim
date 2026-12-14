@@ -449,6 +449,7 @@ local function set_keymaps(buf)
       items = {
         { "Open thread", function() require("t3code").open(thread.id) end },
         { project and ("New thread in " .. project.title) or "New thread…", function() require("t3code").new_thread(project) end },
+        { "Rename…", function() organize.rename(thread.id) end },
         { thread.pinnedAt ~= nil and "Unpin" or "Pin", function() organize.pin(thread.id) end },
         { snoozed and "Wake" or "Snooze…", function() organize.snooze(thread.id) end },
         { thread.settledOverride == "settled" and "Unsettle" or "Settle", function() organize.settle(thread.id) end },
