@@ -384,4 +384,40 @@ do -- thread groups in the sidebar: folding, keys on a heading, paging, and new 
     dispatch, request, compose, pick, when_ready, launch, confirm, input
 end
 
+do -- the plan an agent proposes, and the task list it keeps while it works
+  local client = t3.client
+  local on_item
+  t3.client = function()
+    return { status = "connected", stream = function(_, _, _, handlers) on_item = handlers.on_item return { cancel = function() end } end }
+  end
+  store.projects.p1 = { id = "p1", title = "one", workspaceRoot = dir_a }
+  store.threads.P = { id = "P", projectId = "p1", title = "P", status = "running", activeRunId = "r" }
+  t3.open("P")
+  local function show(...)
+    on_item({ kind = "snapshot", snapshotSequence = 1, projection = { turnItems = { ... } } })
+    vim.wait(150)
+    return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  end
+
+  local plan = { id = "1", type = "proposed_plan", planId = "x", streaming = true, markdown = "# Add plans\n\n1. Read" }
+  check(show(plan) == "### Proposed plan ▍\n\n# Add plans\n\n1. Read\n", "a plan shows as it is written")
+  plan.streaming, plan.markdown = false, "# Add plans\n\n1. Read\n2. Write\n"
+  check(show(plan) == "### Proposed plan\n\n# Add plans\n\n1. Read\n2. Write\n", "and in full once it is done")
+  check(vim.fn.foldclosed(3) == -1, "unfolded, since it is there to be read")
+
+  local tasks = { id = "2", type = "todo_list", planId = "y", explanation = "Two parts.", steps = {
+    { id = "a", text = "Read it", status = "completed" },
+    { id = "b", text = "Write it", status = "running" },
+    { id = "c", text = "Test it", status = "pending" },
+  } }
+  check(show(tasks) == "· Tasks 1/3 · Write it\n> Two parts.\n\n- [x] Read it\n- [ ] Write it · *in progress*\n- [ ] Test it\n", "a task list shows every step")
+  check(vim.fn.foldclosed(1) == 1 and vim.fn.foldclosedend(1) == 6, "folded")
+  check(vim.fn.foldtextresult(1) == "▸ Tasks 1/3 · Write it  (5 lines)", "to its progress and current step: " .. vim.fn.foldtextresult(1))
+  store.threads.P.activeRunId = nil
+  check(not show(tasks):find("in progress", 1, true), "a step left running by a run that ended is not in progress")
+  for _, step in ipairs(tasks.steps) do step.status = "completed" end
+  check(show(tasks):match("^[^\n]*") == "· Tasks 3/3", "a finished list names no step")
+  t3.client = client
+end
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

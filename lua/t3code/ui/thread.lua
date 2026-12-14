@@ -20,7 +20,7 @@ local OUTPUT_TAIL = 15
 ---@field render_timer uv.uv_timer_t|nil
 ---@field refetch_timer uv.uv_timer_t|nil
 ---@field projection table|nil
----@field folds { [1]: integer, [2]: integer }[]  line ranges of the command blocks
+---@field folds { [1]: integer, [2]: integer }[]  line ranges of the command blocks and task lists
 ---@field targets table<integer, table>  line -> what a click on it does
 ---@field box { pending: boolean, [integer]: { segments: table[], sep: string } }|nil  the composer box's rows, by row under the last line
 ---@field chosen table<string, any>  settings picked here that the shell has not caught up with
@@ -192,8 +192,39 @@ local renderers = {
     return lines
   end,
   proposed_plan = function(item)
-    local lines = { "### Proposed plan", "" }
-    vim.list_extend(lines, util.lines(item.planMarkdown or item.text or ""))
+    local lines = { "### Proposed plan" .. (item.streaming and " ▍" or ""), "" }
+    vim.list_extend(lines, util.lines((item.markdown or ""):gsub("%s+$", "")))
+    return lines
+  end,
+  todo_list = function(item, view)
+    local steps = item.steps or {}
+    if #steps == 0 then
+      return {}
+    end
+    -- The server leaves a step "running" when its run stops early, so only a working thread has one.
+    local thread = store.threads[view.thread_id]
+    local working = thread ~= nil and thread.activeRunId ~= nil
+    local done, current, next_up = 0, nil, nil
+    local list = {}
+    for _, step in ipairs(steps) do
+      local text = step.text:gsub("%s+", " ")
+      local running = working and step.status == "running"
+      if step.status == "completed" then
+        done = done + 1
+      elseif running then
+        current = current or text
+      else
+        next_up = next_up or text
+      end
+      list[#list + 1] = ("- [%s] %s%s"):format(step.status == "completed" and "x" or " ", text, running and " · *in progress*" or "")
+    end
+    local at = current or next_up
+    local lines = { ("· Tasks %d/%d%s"):format(done, #steps, at and (" · " .. at) or "") }
+    if item.explanation and vim.trim(item.explanation) ~= "" then
+      vim.list_extend(lines, quote(vim.trim(item.explanation)))
+      lines[#lines + 1] = ""
+    end
+    vim.list_extend(lines, list)
     return lines
   end,
   error = function(item)
@@ -226,7 +257,7 @@ local function flatten(lines)
 end
 
 ---@param view t3code.ThreadView
----@return string[] lines, { [1]: integer, [2]: integer }[] folds  command blocks, closed until opened
+---@return string[] lines, { [1]: integer, [2]: integer }[] folds  command blocks and task lists, closed until opened
 ---@return table<integer, { key: string|nil, keys: boolean|nil, file: string|nil }> targets  what a click on a line does
 local function render_lines(view)
   local thread = store.threads[view.thread_id]
@@ -243,7 +274,7 @@ local function render_lines(view)
     local render = renderers[item.type]
     local item_lines = flatten(render and render(item, view) or { ("· %s"):format(item.type:gsub("_", " ")) })
     if #item_lines > 0 then
-      if item.type == "command_execution" and #item_lines > 1 then
+      if (item.type == "command_execution" or item.type == "todo_list") and #item_lines > 1 then
         folds[#folds + 1] = { #lines + 1, #lines + #item_lines }
       elseif item.type == "file_change" and item.fileName then
         targets[#lines + 1] = { file = item.fileName }
@@ -739,7 +770,7 @@ local function set_keymaps(view)
       local key = at.line == vim.api.nvim_buf_line_count(view.buf) and box_key(view, at.below, at.wincol)
       return key and mouse.press(key)
     end
-    -- A command block opens and closes from its first line, as the desktop's rows do.
+    -- A command block or task list opens and closes from its first line, as the desktop's rows do.
     if vim.fn.foldclosed(at.line) ~= -1 then
       return vim.cmd(at.line .. "foldopen")
     end
@@ -808,7 +839,8 @@ local function set_keymaps(view)
   end)
 end
 
---- Command blocks are folded until opened (`za`): the agent runs many, and the answer is what you read.
+--- Command blocks and task lists are folded until opened (`za`): the agent runs many commands and
+--- rewrites its list as it goes, and the answer is what you read.
 ---@param lnum integer
 function M.foldexpr(lnum)
   local view = current_view(vim.api.nvim_get_current_buf())
@@ -823,7 +855,7 @@ function M.foldexpr(lnum)
 end
 
 function M.foldtext()
-  local command = vim.fn.getline(vim.v.foldstart):gsub("^> ", ""):gsub("%s*▍$", "")
+  local command = vim.fn.getline(vim.v.foldstart):gsub("^> ", ""):gsub("^· ", ""):gsub("%s*▍$", "")
   local hidden = vim.v.foldend - vim.v.foldstart
   local exit = vim.fn.getline(vim.v.foldend):match("^> %*exit (%d+)%*$")
   return ("▸ %s  (%d line%s%s)"):format(command, hidden, hidden == 1 and "" or "s", exit and (", exit " .. exit) or "")

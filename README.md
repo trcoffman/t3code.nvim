@@ -165,6 +165,11 @@ tabs get the same.
 
 Command output is folded in the transcript, as `▋ $ cmd (N lines)`; `za` opens one.
 
+Plans: the plan an agent proposes in Plan mode shows in full in the transcript, under `Proposed
+plan`. `i` replies to it; to have it carried out, leave Plan mode with `P` first. The task list an
+agent keeps while it works is folded to how far along it is and the step it is on, as
+`▸ Tasks 2/5 · Write the tests`; `za` or a click opens every step.
+
 Thread panel: the right edge shows where the thread runs, as the desktop app does: the machine,
 `Edit checkout`, the project's actions, the branch, the pull request (or `Push & create PR`), and
 the changed files with their line counts. `<Tab>` in a thread moves into it, `<CR>` acts on a row,
@@ -234,7 +239,7 @@ With Neovim's `'mouse'` option on for Normal mode (the default), the tab works w
   double click acts once. Right-click a thread to open it, start a thread in its project, rename, pin,
   snooze, settle or group it, or open its pull request; a group's heading for the group's actions;
   anywhere else for new thread, search, and filters.
-- **Thread.** Clicking a folded command opens it and clicking its first line folds it again. Clicking
+- **Thread.** Clicking a folded command or task list opens it and clicking its first line folds it again. Clicking
   a changed file (`✎`) opens it, a checkpoint opens the diff picker, and in an approval or question
   each `` `a` accept ``-style key, and each numbered option, is a button. Double click still selects
   a word, for copying.
