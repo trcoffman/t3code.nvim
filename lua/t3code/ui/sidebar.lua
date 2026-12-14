@@ -3,6 +3,7 @@ local store = require("t3code.store")
 local util = require("t3code.util")
 local pickers = require("t3code.pickers")
 local filter = require("t3code.ui.filter")
+local groups = require("t3code.groups")
 
 local M = {}
 
@@ -75,6 +76,7 @@ local function is_working(thread)
 end
 
 --- Which section a thread belongs to: snoozed, then settled, then pinned, then working, else main.
+--- A grouped thread stays with its group while it works, so it never waits in Working.
 ---@param thread table
 ---@param now integer
 local function section_of(thread, now)
@@ -89,7 +91,7 @@ local function section_of(thread, now)
   if thread.pinnedAt ~= nil then
     return "pinned"
   end
-  return is_working(thread) and "working" or "active"
+  return is_working(thread) and not groups.of(thread) and "working" or "active"
 end
 
 M.section_of = section_of
@@ -118,6 +120,7 @@ function M.sections(threads, now)
   table.sort(out.settled, function(a, b)
     return (a.settledAt or a.updatedAt or "") > (b.settledAt or b.updatedAt or "")
   end)
+  groups.arrange(out, threads)
   return out
 end
 
@@ -126,12 +129,28 @@ end
 ---@field nodes table[]  line index -> { kind, id }
 ---@field collapsed table<string, boolean>
 ---@field expanded_all table<string, boolean>
+---@field toggled_groups table<string, boolean> groups not as their section starts them, by `group_key`
 ---@field timer uv.uv_timer_t|nil
 ---@field width integer|nil the sidebar window's width at the last render
-local state = { nodes = {}, collapsed = {}, expanded_all = {} }
+local state = { nodes = {}, collapsed = {}, expanded_all = {}, toggled_groups = {} }
 -- The width the user last resized the sidebar to; WIDTH until they do.
 local chosen_width = WIDTH
 local subscribed = false
+
+--- Snoozed and Settled hold threads set aside, so their groups start folded.
+local function groups_start_folded(section)
+  return section == "snoozed" or section == "settled"
+end
+
+--- A group is never in both Pinned and Threads, so one key keeps its fold as it is pinned; folding it
+--- in Snoozed or Settled says nothing about the same group above.
+local function group_key(section, id)
+  return groups_start_folded(section) and section .. ":" .. id or id
+end
+
+local function group_collapsed(section, id)
+  return (state.toggled_groups[group_key(section, id)] or false) ~= groups_start_folded(section)
+end
 
 local function valid()
   return state.buf and vim.api.nvim_buf_is_valid(state.buf)
@@ -179,6 +198,91 @@ local function render()
   -- A tag that every row would share says nothing.
   local multiple_projects = vim.tbl_count(store.projects) > 1 and not filter.only_project()
   local only_env = filter.only_env()
+  --- A thread's two lines, set in under its group's heading when it has one.
+  ---@param thread table
+  ---@param group_id string|nil
+  local function add_thread(thread, group_id)
+    local indent = group_id and "  " or ""
+    local icon = pickers.STATUS_ICON[thread.status] or "·"
+    local title = thread.title:gsub("%s+", " ")
+    local room = cols - 5 - #indent
+    if vim.fn.strdisplaywidth(title) > room then
+      title = vim.fn.strcharpart(title, 0, room - 1) .. "…"
+    end
+    local node = { kind = "thread", id = thread.id, group = group_id }
+    add(("%s  %s %s"):format(indent, icon, title), node, { { 0, #indent + 2 + #icon, STATUS_HL[thread.status] or "Comment" } })
+    -- The second line: what it needs from you, its pull requests, its project, and its age.
+    local segments = {}
+    if thread.pendingRuntimeRequest ~= nil then
+      segments[#segments + 1] = { "needs you", "DiagnosticWarn" }
+    end
+    local forge = require("t3code.forge")
+    local prs = forge.links(thread)
+    if #prs > 0 then
+      -- GitHub pull requests read " #12", GitLab merge requests "󰮠 !12".
+      local text = {}
+      for i = 1, math.min(#prs, 2) do
+        text[#text + 1] = forge.ref(prs[i])
+      end
+      if #prs > 2 then
+        text[#text + 1] = ("+%d"):format(#prs - 2)
+      end
+      local icon = forge.kind(prs[1]) == "gitlab" and forge.GITLAB_ICON or ""
+      local snapshot = prs[1].snapshot
+      local state = snapshot and (snapshot.isDraft and "draft" or snapshot.state)
+      segments[#segments + 1] = { icon .. " " .. table.concat(text, " "), PR_HL[state] or "Comment" }
+    end
+    if not store.is_local(thread) and thread._env ~= only_env then
+      segments[#segments + 1] = { require("t3code.envs").label(thread._env), "Special" }
+    end
+    if multiple_projects then
+      segments[#segments + 1] = { (store.projects[thread.projectId] or {}).title or "No project", "Comment" }
+    end
+    segments[#segments + 1] = { util.ago(thread.updatedAt), "Comment" }
+    local meta, hls = indent .. "    ", { { 0, -1, "Comment" } }
+    for i, segment in ipairs(segments) do
+      if i > 1 then
+        meta = meta .. " · "
+      end
+      hls[#hls + 1] = { #meta, #meta + #segment[1], segment[2] }
+      meta = meta .. segment[1]
+    end
+    if vim.fn.strdisplaywidth(meta) > cols - 1 then
+      meta = vim.fn.strcharpart(meta, 0, cols - 2) .. "…"
+    end
+    add(meta, vim.tbl_extend("force", node, { meta = true }), hls)
+  end
+
+  --- A group's heading: how many threads it lists here and, folded, what the most urgent one needs.
+  ---@param group t3code.ThreadGroup
+  ---@param section string
+  ---@param members table[]
+  ---@param folded boolean
+  local function add_heading(group, section, members, folded)
+    local count = ("  %d"):format(#members)
+    local urgent, urgent_hl
+    if folded then
+      urgent, urgent_hl = groups.urgent(members)
+    end
+    local note = urgent and " · " .. urgent or ""
+    local name = group.name
+    local room = cols - 5 - vim.fn.strdisplaywidth(count .. note)
+    if vim.fn.strdisplaywidth(name) > room then
+      name = vim.fn.strcharpart(name, 0, math.max(0, room - 1)) .. "…"
+    end
+    local text = ("  %s %s"):format(folded and "▸" or "▾", name)
+    add(text .. count .. note, {
+      kind = "group",
+      id = group.id,
+      section = section,
+      members = vim.tbl_map(function(thread) return thread.id end, members),
+    }, {
+      { 0, #text, "Identifier" },
+      { #text, -1, "Comment" },
+      urgent and { #text + #count + #" · ", -1, urgent_hl } or nil,
+    })
+  end
+
   local any = false
   for _, section in ipairs(SECTIONS) do
     local threads = sections[section.id]
@@ -195,61 +299,36 @@ local function render()
         { { 0, -1, section.hl } }
       )
       if not collapsed then
-        local shown = state.expanded_all[section.id] and #threads or math.min(#threads, THREADS_PER_SECTION)
-        for i = 1, shown do
-          local thread = threads[i]
-          local icon = pickers.STATUS_ICON[thread.status] or "·"
-          local title = thread.title:gsub("%s+", " ")
-          local room = cols - 5
-          if vim.fn.strdisplaywidth(title) > room then
-            title = vim.fn.strcharpart(title, 0, room - 1) .. "…"
+        -- What a page counts is rows: a thread, or a folded group with all it holds.
+        local limit = state.expanded_all[section.id] and math.huge or THREADS_PER_SECTION
+        local rows_shown, hidden, rows_total = 0, 0, 0
+        local i = 1
+        while i <= #threads do
+          local group = groups.of(threads[i])
+          local members = { threads[i] }
+          -- `sections` put a group's threads side by side.
+          while group and threads[i + #members] and (groups.of(threads[i + #members]) or {}).id == group.id do
+            members[#members + 1] = threads[i + #members]
           end
-          local node = { kind = "thread", id = thread.id }
-          add(("  %s %s"):format(icon, title), node, { { 0, 4, STATUS_HL[thread.status] or "Comment" } })
-          -- The second line: what it needs from you, its pull requests, its project, and its age.
-          local segments = {}
-          if thread.pendingRuntimeRequest ~= nil then
-            segments[#segments + 1] = { "needs you", "DiagnosticWarn" }
+          i = i + #members
+          local folded = group ~= nil and group_collapsed(section.id, group.id)
+          local room = limit - rows_shown
+          if group and room > 0 then
+            add_heading(group, section.id, members, folded)
           end
-          local forge = require("t3code.forge")
-          local prs = forge.links(thread)
-          if #prs > 0 then
-            -- GitHub pull requests read " #12", GitLab merge requests "󰮠 !12".
-            local text = {}
-            for i = 1, math.min(#prs, 2) do
-              text[#text + 1] = forge.ref(prs[i])
+          local take = math.min(folded and 1 or #members, room)
+          if not folded then
+            for n = 1, take do
+              add_thread(members[n], group and group.id)
             end
-            if #prs > 2 then
-              text[#text + 1] = ("+%d"):format(#prs - 2)
-            end
-            local icon = forge.kind(prs[1]) == "gitlab" and forge.GITLAB_ICON or ""
-            local snapshot = prs[1].snapshot
-            local state = snapshot and (snapshot.isDraft and "draft" or snapshot.state)
-            segments[#segments + 1] = { icon .. " " .. table.concat(text, " "), PR_HL[state] or "Comment" }
           end
-          if not store.is_local(thread) and thread._env ~= only_env then
-            segments[#segments + 1] = { require("t3code.envs").label(thread._env), "Special" }
-          end
-          if multiple_projects then
-            segments[#segments + 1] = { (store.projects[thread.projectId] or {}).title or "No project", "Comment" }
-          end
-          segments[#segments + 1] = { util.ago(thread.updatedAt), "Comment" }
-          local meta, hls = "    ", { { 0, -1, "Comment" } }
-          for i, segment in ipairs(segments) do
-            if i > 1 then
-              meta = meta .. " · "
-            end
-            hls[#hls + 1] = { #meta, #meta + #segment[1], segment[2] }
-            meta = meta .. segment[1]
-          end
-          if vim.fn.strdisplaywidth(meta) > cols - 1 then
-            meta = vim.fn.strcharpart(meta, 0, cols - 2) .. "…"
-          end
-          add(meta, vim.tbl_extend("force", node, { meta = true }), hls)
+          rows_shown = rows_shown + take
+          rows_total = rows_total + (folded and 1 or #members)
+          hidden = hidden + (folded and (take == 0 and #members or 0) or #members - take)
         end
-        if #threads > shown then
-          add(("    … %d more"):format(#threads - shown), { kind = "more", id = section.id }, { { 0, -1, "Comment" } })
-        elseif #threads > THREADS_PER_SECTION then
+        if hidden > 0 then
+          add(("    … %d more"):format(hidden), { kind = "more", id = section.id }, { { 0, -1, "Comment" } })
+        elseif rows_total > THREADS_PER_SECTION then
           add("    ▴ show fewer", { kind = "fewer", id = section.id }, { { 0, -1, "Comment" } })
         end
       end
@@ -320,6 +399,11 @@ local function set_keymaps(buf)
     end
     render()
   end
+  local function toggle_group(node)
+    local key = group_key(node.section, node.id)
+    state.toggled_groups[key] = not state.toggled_groups[key] or nil
+    render()
+  end
   local function activate()
     local node = node_at_cursor()
     if not node then
@@ -331,6 +415,8 @@ local function set_keymaps(buf)
       filter.pick_projects()
     elseif node.kind == "section" then
       set_collapsed(node.id, not section_collapsed(node.id))
+    elseif node.kind == "group" then
+      toggle_group(node)
     elseif node.kind == "more" then
       state.expanded_all[node.id] = true
       render()
@@ -346,13 +432,13 @@ local function set_keymaps(buf)
       end
     end
   end
-  -- As in a file tree: `l` opens a closed section (then steps into it) or a thread, `h` closes the
-  -- section or, from a row inside one, goes up to its header.
+  -- As in a file tree: `l` opens a closed section or group (then steps into it) or a thread, `h`
+  -- closes it or, from a row inside one, goes up to its header.
   local function expand()
     local node = node_at_cursor()
     if node and node.kind == "section" and section_collapsed(node.id) then
       set_collapsed(node.id, false)
-    elseif node and node.kind == "section" then
+    elseif node and (node.kind == "section" or node.kind == "group" and not group_collapsed(node.section, node.id)) then
       vim.cmd("normal! j")
     else
       activate()
@@ -369,9 +455,13 @@ local function set_keymaps(buf)
       end
       return
     end
+    if node.kind == "group" and not group_collapsed(node.section, node.id) then
+      return toggle_group(node)
+    end
     local row = vim.api.nvim_win_get_cursor(0)[1]
+    local parent = node.group and "group" or "section"
     for line = row - 1, 1, -1 do
-      if state.nodes[line] and state.nodes[line].kind == "section" then
+      if state.nodes[line] and state.nodes[line].kind == parent then
         return vim.api.nvim_win_set_cursor(0, { line, 0 })
       end
     end
@@ -394,10 +484,14 @@ local function set_keymaps(buf)
   end
   map("j", step(1), "next row")
   map("k", step(-1), "previous row")
-  map("l", expand, "open section / thread")
-  map("h", collapse, "close section / go to its header")
-  map("<CR>", activate, "open thread / fold section")
-  map("o", activate, "open thread / fold section")
+  map("l", expand, "open section, group or thread")
+  map("h", collapse, "close section or group / go to its header")
+  map("<CR>", activate, "open thread / fold section or group")
+  map("o", activate, "open thread / fold section or group")
+  local function heading_at_cursor()
+    local node = node_at_cursor()
+    return node and node.kind == "group" and node or nil
+  end
   -- The thread's project under the cursor, else the one project the sidebar is filtered to.
   local function project_at_cursor()
     local node = node_at_cursor()
@@ -407,8 +501,12 @@ local function set_keymaps(buf)
     return filter.only_project()
   end
   map("n", function()
+    local heading = heading_at_cursor()
+    if heading then
+      return groups.new_thread(heading.id)
+    end
     require("t3code").new_thread(project_at_cursor())
-  end, "new thread (this project first)")
+  end, "new thread (this project first; on a group, in it)")
   map("/", function()
     require("t3code").search()
   end, "search threads")
@@ -425,7 +523,7 @@ local function set_keymaps(buf)
   require("t3code.organize").map(buf, function()
     local node = node_at_cursor()
     return node and node.kind == "thread" and node.id or nil
-  end)
+  end, heading_at_cursor)
   map("q", function()
     require("t3code.ui.layout").close()
   end, "close the T3 Code tab")
@@ -457,6 +555,14 @@ local function set_keymaps(buf)
       if #require("t3code.forge").links(thread) > 0 then
         items[#items + 1] = { "Open pull/merge request", function() require("t3code.forge").open_pr(thread.id) end }
       end
+      if groups.enabled(thread._env) then
+        items[#items + 1] = { groups.of(thread) and "Move to group…" or "Add to group…", function() groups.choose(thread.id) end }
+        if groups.of(thread) then
+          items[#items + 1] = { "Remove from group", function() groups.leave(thread.id) end }
+        end
+      end
+    elseif node and node.kind == "group" then
+      items = groups.actions(node)
     else
       items[#items + 1] = { "New thread…", function() require("t3code").new_thread(filter.only_project()) end }
     end

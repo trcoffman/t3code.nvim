@@ -239,6 +239,26 @@ local archived = lua([[
 ]])
 check(archived == "Zed gone Zed gone Zulu gone", "renaming an archived thread keeps it, and a later removal still drops it: " .. archived)
 
+-- Groups
+lua([[
+  local store = require("t3code.store")
+  store.threads.A.group = { id = "g", name = "Ship it" }
+  store.set_groups("local", true)
+]])
+settle(300)
+lua("vim.api.nvim_set_current_win(vim.fn.bufwinid(_G.sidebar()))")
+click(lua("return _G.where(...)", sidebar, "Ship it"), "right", 1, "<Esc>")
+menu = lua("return vim.fn.menu_info('PopUp').submenus")
+check(menu[1] == "New thread in group…" and vim.tbl_contains(menu, "Ungroup threads…"), "right-clicking a group's heading offers the group's actions: " .. vim.inspect(menu))
+settle(600)
+click(lua("return _G.where(...)", sidebar, "Ship it"))
+check(lua("return _G.where(...) ~= nil", sidebar, "▸ Ship it"), "clicking the heading folds the group")
+local grouped = renamed("require('t3code').open('B') vim.cmd('T3Group ship it')")
+check(grouped and grouped.threadId == "B" and grouped.group.id == "g", "`:T3Group <name>` puts the open thread in the group named")
+check(vim.deep_equal(lua("return vim.fn.getcompletion('T3Group Ship i', 'cmdline')"), { "it" }), "and completes the rest of a group's name")
+grouped = renamed("require('t3code').open('A') vim.cmd('T3Group!')")
+check(grouped and grouped.threadId == "A" and grouped.group == vim.NIL, "`:T3Group!` takes it out")
+
 -- Thread panel
 local context = lua("return require('t3code.ui.context').buffer()")
 click(lua("return _G.where(...)", context, "Child"))

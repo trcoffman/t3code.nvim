@@ -116,6 +116,57 @@ check("settled and pinned hold running threads", ids(placed.settled) == "settled
 check("working excludes threads waiting on you", ids(placed.working) == "working")
 check("woke, raised-hand, asking and idle stay in the main list", ids(placed.active) == "woke,raised-hand,asking,idle")
 
+-- Thread groups: one heading's worth of threads stays together, and reads as none while the setting is off.
+do
+  local groups = require("t3code.groups")
+  local ship, other = { id = "g1", name = "Ship" }, { id = "g2", name = "other" }
+  local function at(minute) return ("2026-05-01T00:%02d:00Z"):format(minute) end
+  local list = {
+    thread("loose", { createdAt = at(50) }),
+    thread("ship2", { createdAt = at(20), group = ship, activeRunId = "r" }),
+    thread("other1", { createdAt = at(10), group = other }),
+    thread("ship1", { createdAt = at(5), group = ship }),
+    thread("other-old", { createdAt = at(1), group = other, settledOverride = "settled", settledAt = at(30) }),
+    thread("old", { createdAt = at(2), settledOverride = "settled", settledAt = at(20) }),
+    thread("other-older", { createdAt = at(3), group = other, settledOverride = "settled", settledAt = at(10) }),
+  }
+  local off = sidebar.sections(list, now)
+  check("with the setting off groups change nothing", ids(off.active) == "loose,other1,ship1" and ids(off.working) == "ship2")
+  store.set_groups("local", true)
+  local on = sidebar.sections(list, now)
+  check("groups list first, the newest on top, members oldest first, running ones too", ids(on.active) == "ship1,ship2,other1,loose" and #on.working == 0, ids(on.active))
+  check("a settled group gathers at its latest member", ids(on.settled) == "other-old,other-older,old", ids(on.settled))
+  list[2].pinnedAt = at(40)
+  on = sidebar.sections(list, now)
+  check("a pinned member brings its group's open threads into Pinned", ids(on.pinned) == "ship2,ship1" and ids(on.active) == "other1,loose", ids(on.pinned))
+
+  check("a typed name is trimmed and loses control characters", groups.clean_name("  a\tb ") == "a b" and groups.clean_name(" \n ") == nil)
+  check("a long name is cut to 80 UTF-16 units between characters", groups.clean_name(("🚀"):rep(50)) == ("🚀"):rep(40) and #groups.clean_name(("x"):rep(99)) == 80)
+
+  local sent, dispatch = {}, t3.dispatch
+  t3.dispatch = function(command) sent[#sent + 1] = command end
+  for _, t in ipairs(list) do store.threads[t.id] = t end
+  store.threads.loose._env, store.threads.sub._env = "local", "local"
+  check("the groups to join are listed by name", vim.deep_equal(groups.listed(), { other, ship }))
+  groups.join("loose", "SHIP")
+  check("a listed group's name joins it", #sent == 1 and sent[1].type == "thread.group.set" and sent[1].group.id == "g1" and sent[1].expectedGroup == vim.NIL, vim.inspect(sent))
+  groups.join("ship1", "Ship")
+  check("joining the group a thread is in sends nothing", #sent == 1)
+  store.threads.other1.settledOverride = "settled"
+  groups.join("loose", "other")
+  check("a settled group's name makes a new group", #groups.listed() == 1 and sent[2].group.name == "other" and sent[2].group.id ~= "g2")
+  groups.leave("ship1")
+  check("leaving sends null and the group it expects", vim.json.encode(sent[3].group) == "null" and sent[3].expectedGroup.id == "g1")
+  local notify = vim.notify
+  vim.notify = function() end
+  groups.join("sub", "Ship")
+  store.set_groups("local", false)
+  groups.join("loose", "Ship")
+  vim.notify = notify
+  check("a subagent, or a machine with groups off, is refused", #sent == 3)
+  t3.dispatch = dispatch
+end
+
 -- Remote environments: addresses, pairing links, and records that remember where they came from.
 local envs = require("t3code.envs")
 local parsed = envs.parse_origin("https://box.tailnet.ts.net/pair#token=abc")

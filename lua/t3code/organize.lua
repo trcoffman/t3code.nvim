@@ -110,6 +110,22 @@ function M.snooze_options(now)
   return options
 end
 
+--- Asks until when to snooze.
+---@param cb fun(snoozed_until: string)
+function M.pick_wake(cb)
+  local items = {}
+  for _, option in ipairs(M.snooze_options(os.time())) do
+    items[#items + 1] = { label = ("%s  ·  %s"):format(option.label, os.date("%a %H:%M", option.at)), value = option.at }
+  end
+  require("t3code.pickers").pick({
+    title = "Snooze until",
+    items = items,
+    on_select = function(at)
+      cb(utc(at))
+    end,
+  })
+end
+
 --- Wakes a snoozed thread, or asks until when to snooze it.
 ---@param thread_id string
 function M.snooze(thread_id)
@@ -121,35 +137,34 @@ function M.snooze(thread_id)
   if require("t3code.ui.sidebar").section_of(thread, os.time()) == "snoozed" then
     return t3.dispatch({ type = "thread.unsnooze", threadId = thread_id, reason = "user" })
   end
-  local items = {}
-  for _, option in ipairs(M.snooze_options(os.time())) do
-    items[#items + 1] = { label = ("%s  ·  %s"):format(option.label, os.date("%a %H:%M", option.at)), value = option.at }
-  end
-  require("t3code.pickers").pick({
-    title = "Snooze until",
-    items = items,
-    on_select = function(at)
-      t3.dispatch({ type = "thread.snooze", threadId = thread_id, snoozedUntil = utc(at) })
-    end,
-  })
+  M.pick_wake(function(snoozed_until)
+    t3.dispatch({ type = "thread.snooze", threadId = thread_id, snoozedUntil = snoozed_until })
+  end)
 end
 
---- Binds `gs` settle, `gz` snooze, `gk` keep (pin), `gR` rename on a buffer.
+--- Binds `gs` settle, `gz` snooze, `gk` keep (pin), `gR` rename, `gG` group on a buffer.
 ---@param buf integer
 ---@param thread_at fun(): string|nil the thread the keys act on
-function M.map(buf, thread_at)
-  local function map(lhs, fn, desc)
+---@param heading_at (fun(): t3code.GroupHeading|nil)|nil the group they act on instead, when there is one
+function M.map(buf, thread_at, heading_at)
+  local groups = require("t3code.groups")
+  local function map(lhs, fn, on_group, desc)
     vim.keymap.set("n", lhs, function()
+      local heading = heading_at and heading_at()
+      if heading then
+        return on_group(heading)
+      end
       local id = thread_at()
       if id then
         fn(id)
       end
     end, { buffer = buf, nowait = true, desc = "T3: " .. desc })
   end
-  map("gs", M.settle, "settle or unsettle the thread")
-  map("gz", M.snooze, "snooze the thread, or wake it")
-  map("gk", M.pin, "pin or unpin the thread")
-  map("gR", M.rename, "rename the thread")
+  map("gs", M.settle, groups.settle, "settle or unsettle the thread or group")
+  map("gz", M.snooze, groups.snooze, "snooze the thread or group, or wake it")
+  map("gk", M.pin, groups.pin, "pin or unpin the thread or group")
+  map("gR", M.rename, function(heading) groups.rename(heading.id) end, "rename the thread or group")
+  map("gG", groups.choose, groups.menu, "put the thread in a group, or act on the group")
 end
 
 return M

@@ -14,6 +14,7 @@ local M = {
   threads = {},
   synced = false,
   synced_envs = {},
+  group_envs = {}, ---@type table<string, boolean> environments with thread groups turned on
   archive_silent = {}, ---@type table<string, true> environments `load_archived` stopped asking
   listeners = {},
 }
@@ -45,10 +46,20 @@ function M.reset(env)
     drop_env(M.threads, env)
     M.synced_envs[env] = nil
   else
-    M.projects, M.threads, M.synced_envs = {}, {}, {}
+    M.projects, M.threads, M.synced_envs, M.group_envs = {}, {}, {}, {}
   end
   M.synced = next(M.synced_envs) ~= nil
   emit()
+end
+
+--- Records whether an environment has thread groups turned on (see `t3code.groups`).
+---@param env string
+---@param enabled boolean
+function M.set_groups(env, enabled)
+  if (M.group_envs[env] or false) ~= enabled then
+    M.group_envs[env] = enabled
+    emit()
+  end
 end
 
 ---@param thread table|nil

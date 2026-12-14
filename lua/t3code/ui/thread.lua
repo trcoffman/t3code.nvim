@@ -793,6 +793,10 @@ local function set_keymaps(view)
       { thread_settings().get().interaction_mode == "plan" and "Leave Plan mode" or "Plan mode", key("P") },
       { "Rename…", key("gR") },
     })
+    local groups = require("t3code.groups")
+    if groups.enabled(thread._env) and store.is_listed(thread) and not thread.archived then
+      items[#items + 1] = { groups.of(thread) and "Move to group…" or "Add to group…", key("gG") }
+    end
     if #require("t3code.forge").links(thread) > 0 then
       items[#items + 1] = { "Open pull/merge request", key("gp") }
     end
@@ -1004,14 +1008,15 @@ end
 
 --- Starts a thread in stages: pick the project, then where it runs, then write the prompt.
 ---@param project table|nil listed first in the project picker; default: the one containing the cwd
-function M.new(project)
+---@param group t3code.ThreadGroup|nil start it in this group; only the group's projects are offered
+function M.new(project, group)
   local pickers = require("t3code.pickers")
   local function start(chosen)
     local t3 = require("t3code")
     local draft = t3.draft_settings(chosen)
     require("t3code.workspace").choose(chosen, function(strategy)
       M.compose({
-        title = "New thread in " .. chosen.title,
+        title = "New thread in " .. chosen.title .. (group and " · " .. group.name or ""),
         cwd = chosen.workspaceRoot,
         env = chosen._env,
         settings = {
@@ -1024,13 +1029,16 @@ function M.new(project)
         },
         on_send = function(text, images)
           t3.with_attachments(images, function(attachments)
-            t3.launch(chosen, text, M.open, strategy, draft, attachments)
+            t3.launch(chosen, text, M.open, strategy, draft, attachments, group and require("t3code.groups").current(group))
           end, chosen._env)
         end,
       })
     end)
   end
   pickers.when_ready(function()
+    if group then
+      return require("t3code.groups").pick_project(group, start)
+    end
     pickers.projects(start, project or store.project_for_path(vim.fn.getcwd()))
   end)
 end

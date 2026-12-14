@@ -278,4 +278,110 @@ do -- <C-b> on a pull request in the thread panel opens it in the browser
   store.threads.A.pullRequests = nil
 end
 
+do -- thread groups in the sidebar: folding, keys on a heading, paging, and new threads
+  local thread_ui = require("t3code.ui.thread")
+  local dispatch, request, compose, pick, when_ready, launch, confirm, input =
+    t3.dispatch, t3.request, thread_ui.compose, pickers.pick, pickers.when_ready, t3.launch, vim.fn.confirm, vim.ui.input
+  store.threads = {}
+  store.projects = { p1 = store.projects.p1, p2 = store.projects.p2 }
+  store.set_groups("local", true)
+  local group = { id = "g", name = "Ship it" }
+  local function put(id, fields)
+    store.threads[id] = vim.tbl_extend("force", { id = id, projectId = "p1", title = id, status = "idle", createdAt = "2026-01-01T00:00:0" .. #id, updatedAt = "2026-01-01T00:00:00Z" }, fields or {})
+  end
+  put("G1", { group = group })
+  put("G22", { group = group, projectId = "p2" })
+  put("loose")
+  sidebar_text()
+  vim.api.nvim_set_current_win(sidebar_win())
+  local function lines() return table.concat(vim.api.nvim_buf_get_lines(sidebar.buffer(), 0, -1, false), "\n") end
+  local function on(pattern, key)
+    vim.fn.cursor(1, 1)
+    assert(vim.fn.search(pattern) > 0, pattern .. "\n" .. lines())
+    vim.fn.maparg(key, "n", false, true).callback()
+  end
+  check(lines():find("▾ Ship it  2\n    ○ G1\n[^\n]*\n    ○ G22\n[^\n]*\n  ○ loose") ~= nil, "a group's threads are set in under its heading:\n" .. lines())
+
+  store.threads.G22.pendingRuntimeRequest = { kind = "command" }
+  on("G22", "h")
+  check(vim.fn.getline("."):find("Ship it") ~= nil, "h on a grouped thread goes to the group's heading")
+  on("Ship it", "h")
+  check(lines():find("▸ Ship it  2 · needs you\n  ○ loose") ~= nil, "h on the heading folds it, and it says what its threads need:\n" .. lines())
+  on("Ship it", "h")
+  check(vim.fn.getline("."):find("Threads") ~= nil, "h on a folded one goes to the section's header")
+  on("Ship it", "<CR>")
+  check(lines():find("▾ Ship it  2\n    ○ G1") ~= nil, "<CR> opens it again")
+  store.threads.G22.pendingRuntimeRequest = nil
+
+  local sent = {}
+  t3.dispatch = function(command) sent[#sent + 1] = command end
+  local function commands()
+    local out = {}
+    for _, command in ipairs(sent) do out[#out + 1] = command.type .. " " .. command.threadId end
+    sent = {}
+    return table.concat(out, ", ")
+  end
+  on("Ship it", "gs")
+  check(commands() == "thread.settle G1, thread.settle G22", "gs on a heading settles its threads")
+  on("Ship it", "gk")
+  check(commands() == "thread.pin G22, thread.pin G1", "gk pins them, the last first so they keep their order")
+  vim.ui.input = function(opts, cb) cb(opts.default .. " now") end
+  on("Ship it", "gR")
+  check(sent[2] and sent[2].group.id == "g" and sent[2].group.name == "Ship it now", "gR renames the group for every member")
+  check(commands() == "thread.group.set G1, thread.group.set G22", "and only for them")
+  vim.ui.input = input
+
+  local picked
+  local function answer(label)
+    pickers.pick = function(opts)
+      picked = opts
+      for _, item in ipairs(opts.items) do
+        if item.label:find(label, 1, true) then return opts.on_select(item.value) end
+      end
+      error("no " .. label .. " in " .. opts.title)
+    end
+  end
+  vim.fn.confirm = function() return 2 end
+  answer("Ungroup threads")
+  on("Ship it", "gG")
+  check(commands() == "", "ungrouping asks first")
+  vim.fn.confirm = function() return 1 end
+  on("Ship it", "gG")
+  check(commands() == "thread.group.set G1, thread.group.set G22", "gG on a heading offers the group's actions, ungrouping among them")
+  answer("Ship it")
+  on("loose", "gG")
+  check(picked.title == "Add to group" and sent[1].threadId == "loose" and sent[1].group.id == "g", "gG on a thread puts it in a group")
+  sent = {}
+  answer("Remove from Ship it")
+  on("G1$", "gG")
+  check(picked.title == "Move to group" and sent[1].group == vim.NIL, "or takes it out of its group")
+  sent = {}
+
+  pickers.when_ready = function(fn) fn() end
+  t3.request = function(_, _, cb) cb(nil, { isRepo = false }) end
+  local composed, launched
+  thread_ui.compose = function(opts) composed = opts end
+  t3.launch = function(project, _, _, _, _, _, in_group) launched = { project = project.id, group = in_group } end
+  answer("two")
+  on("Ship it", "n")
+  check(picked.title == "New thread in Ship it" and #picked.items == 2, "n on a heading offers the group's projects")
+  store.threads.G1.group = { id = "g", name = "Renamed" }
+  check(composed and composed.title == "New thread in two · Ship it", "then the composer names the group: " .. tostring(composed and composed.title))
+  if composed then composed.on_send("hi", {}) end
+  check(launched and launched.project == "p2" and launched.group.name == "Renamed", "and the thread starts in it, under its current name")
+
+  -- A page holds 15 rows; a folded group is one, whatever it holds.
+  store.threads = {}
+  for i = 1, 20 do put(("t%02d"):format(i), { group = group }) end
+  for i = 1, 3 do put(("u%02d"):format(i)) end
+  sidebar_text()
+  check(lines():find("▾ Ship it  20\n") ~= nil and lines():find("… 8 more", 1, true) ~= nil, "a long open group is cut at the page")
+  vim.api.nvim_set_current_win(sidebar_win())
+  on("Ship it", "<CR>")
+  check(not lines():find(" more", 1, true) and not lines():find("show fewer", 1, true) and lines():find("u03") ~= nil, "folding it leaves room for the rest")
+
+  t3.dispatch, t3.request, thread_ui.compose, pickers.pick, pickers.when_ready, t3.launch, vim.fn.confirm, vim.ui.input =
+    dispatch, request, compose, pick, when_ready, launch, confirm, input
+end
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

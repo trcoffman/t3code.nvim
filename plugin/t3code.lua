@@ -31,6 +31,36 @@ local commands = {
     nargs = "*",
     desc = "Rename the open thread: to the title given, or asking for one",
   },
+  T3Group = {
+    fn = function(args)
+      local id = require("t3code.ui.thread").current_thread_id()
+      if not id then
+        return vim.notify("t3code: open a thread first", vim.log.levels.INFO)
+      end
+      local groups = require("t3code.groups")
+      if args.bang then
+        groups.leave(id)
+      elseif vim.trim(args.args) ~= "" then
+        groups.join(id, args.args)
+      else
+        groups.choose(id)
+      end
+    end,
+    nargs = "*",
+    bang = true,
+    complete = function(lead, line, pos)
+      -- `lead` is only the last word typed: match the whole name, and complete from that word on.
+      local typed = line:sub(1, pos):match("T3Group!?%s+(.*)$") or lead
+      local out = {}
+      for _, group in ipairs(require("t3code.groups").listed()) do
+        if vim.startswith(group.name:lower(), typed:lower()) then
+          out[#out + 1] = group.name:sub(#typed - #lead + 1)
+        end
+      end
+      return out
+    end,
+    desc = "Put the open thread in the group named, or pick one (!: take it out of its group)",
+  },
   T3PR = {
     fn = function(args)
       local id = require("t3code.ui.thread").current_thread_id()
@@ -87,5 +117,5 @@ local commands = {
 }
 
 for name, spec in pairs(commands) do
-  vim.api.nvim_create_user_command(name, spec.fn, { nargs = spec.nargs or 0, bang = spec.bang, desc = spec.desc })
+  vim.api.nvim_create_user_command(name, spec.fn, { nargs = spec.nargs or 0, bang = spec.bang, complete = spec.complete, desc = spec.desc })
 end

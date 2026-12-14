@@ -99,6 +99,20 @@ local function connect_env(env)
       store.reset(env.id)
     end,
   })
+  -- Followed only for the environment's thread groups setting. One that has no such stream has no
+  -- groups either, so its refusal needs no word.
+  client:stream("subscribeServerConfig", {
+    omitKeybindings = true,
+    workspaceSnapshotsOnDemand = true,
+    providerCatalogsOnDemand = true,
+  }, {
+    on_item = function(event)
+      local settings = (event.config or event.payload or {}).settings
+      if settings then
+        store.set_groups(env.id, settings.threadGroupsEnabled == true)
+      end
+    end,
+  })
   return client
 end
 
@@ -315,7 +329,8 @@ end
 ---@param strategy table|nil workspace strategy; default: the project's own checkout
 ---@param settings t3code.Settings|nil what the composer chose; default: `draft_settings`
 ---@param attachments table[]|nil uploaded descriptors from `with_attachments`
-function M.launch(project, text, cb, strategy, settings, attachments)
+---@param group t3code.ThreadGroup|nil the group the thread starts in
+function M.launch(project, text, cb, strategy, settings, attachments, group)
   settings = settings or M.draft_settings(project)
   local model = settings.model
   if not model then
@@ -335,6 +350,7 @@ function M.launch(project, text, cb, strategy, settings, attachments)
     runtimeMode = settings.runtime_mode,
     interactionMode = settings.interaction_mode,
     workspaceStrategy = strategy or { type = "root" },
+    group = group,
     initialMessage = { text = text, attachments = attachments or {} },
   }, function(err, result)
     if err then
@@ -408,8 +424,9 @@ end
 
 --- Pick the project (`project` first, else the cwd's), then where the thread runs, then write the prompt.
 ---@param project table|nil
-function M.new_thread(project)
-  require("t3code.ui.thread").new(project)
+---@param group t3code.ThreadGroup|nil start it in this group, in one of the group's projects
+function M.new_thread(project, group)
+  require("t3code.ui.thread").new(project, group)
 end
 
 function M.sidebar()
