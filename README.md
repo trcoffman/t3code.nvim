@@ -186,8 +186,8 @@ steer, the work that follows folds under its own `▸ Continued for …`. `za` (
 one row per step, each folded in turn: a thought to its gist (`▸ Thought · …`), a command to its
 command (`▸ $ cmd (N lines)`), a tool to its name (T3 Code's own by the desktop's names, such as
 `Listed projects`) over what it was given and gave back, and what the agent said on the way to its
-first sentence. `zO` opens every level at once. The turn under way stays open, so you can watch it,
-with its commands, thoughts and tool calls folded on their own.
+first sentence. `zO` opens every level at once. A turn under way folds the same way, as `▸ Working
+· …`, except for its latest step, which stays in view so you can watch it work.
 
 Plans: the plan an agent proposes in Plan mode shows in full in the transcript, under `Proposed
 plan`. `i` replies to it; to have it carried out, leave Plan mode with `P` first. The task list an

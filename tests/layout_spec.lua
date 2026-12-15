@@ -480,10 +480,23 @@ do -- a finished turn's work folds to one line, and each step in it to its own
     end
   end
 
+  -- Under way: everything but the latest step folds, so the thread reads as it goes.
+  local answer_item = table.remove(items, 7)
+  local checkpoint = table.remove(items, 7)
   local lines = show()
-  check(not find(lines, "Worked for"), "a run under way is not folded away")
-  check(vim.fn.foldtextresult(find(lines, "^> %*thinking%*")) == "▸ Thought · I need the launch tool.", "a thought folds to its gist: " .. vim.fn.foldtextresult(find(lines, "^> %*thinking%*")))
+  local working = find(lines, "^▾ Working")
+  check(working and lines[working] == "▾ Working · Ran 1 command and listed projects 1 time" and vim.fn.foldclosed(working) == working,
+    "a run under way folds its work, without a time that would stand still: " .. tostring(working and lines[working]))
+  check(lines[#lines - 1] == "✎ `lua/x.lua`  (+1 −0)" and vim.fn.foldlevel(#lines - 1) == 0, "and leaves its latest step showing")
   check(lines[find(lines, "Listed projects")] == "· Listed projects", "a T3 Code tool goes by the desktop's name for it")
+  table.insert(items, answer_item)
+  lines = show()
+  check(vim.fn.foldclosed(working) == working and vim.fn.foldclosedend(working) == find(lines, "^## Assistant") - 2,
+    "a new step pushes the one before it into the fold, which stays closed: " .. vim.fn.foldclosedend(working))
+  vim.cmd(working .. "foldopen")
+  check(vim.fn.foldtextresult(find(lines, "^> %*thinking%*")) == "▸ Thought · I need the launch tool.", "a thought folds to its gist: " .. vim.fn.foldtextresult(find(lines, "^> %*thinking%*")))
+  vim.cmd(working .. "foldclose")
+  table.insert(items, checkpoint)
 
   store.threads.W.activeRunId, runs[1].status, runs[1].completedAt = nil, "completed", "2026-12-15T22:21:34.182Z"
   lines = show()

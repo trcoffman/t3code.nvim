@@ -331,8 +331,8 @@ local SHOWN = {
   notification = true, compaction = true, handoff = true, fork = true, run_interrupt_request = true, run_interrupt_result = true,
 }
 
--- A run in one of these is still under way, or was stopped, so its work is not folded away.
-local UNSETTLED = { preparing = true, queued = true, starting = true, running = true, waiting = true, interrupted = true }
+-- A run in one of these is still under way.
+local UNDER_WAY = { preparing = true, queued = true, starting = true, running = true, waiting = true }
 
 --- What a closed fold over one step shows, when its first line does not say it well.
 ---@param item table
@@ -369,28 +369,39 @@ local function render_lines(view)
   for _, run in ipairs(view.projection and view.projection.runs or {}) do
     runs[run.id] = run
   end
-  -- A run's answer is the last thing it said; what it said before is part of its work.
-  local answer = {}
+  -- A finished run's answer is the last thing it said; what it said before is part of its work.
+  -- A run under way shows only its latest step: everything before it is work.
+  local answer, latest = {}, {}
   for _, item in ipairs(view.items) do
-    if item.type == "assistant_message" and item.runId then
-      answer[item.runId] = item.id
+    if item.runId and not SHOWN[item.type] then
+      latest[item.runId] = item.id
+      if item.type == "assistant_message" then
+        answer[item.runId] = item.id
+      end
     end
   end
-  local function settled(run_id)
+  local function under_way(run_id)
     if thread and thread.activeRunId == run_id then
-      return false
+      return true
     end
     local run = runs[run_id]
-    return not (run and UNSETTLED[run.status])
+    return run ~= nil and UNDER_WAY[run.status] == true
   end
   local function is_work(item)
-    if not item.runId or SHOWN[item.type] or item.streaming or answer[item.runId] == item.id then
+    if not item.runId or SHOWN[item.type] or item.streaming then
       return false
     end
     if item.type == "approval_request" and item.status == "waiting" then
       return false
     end
-    return settled(item.runId)
+    local run = runs[item.runId]
+    if run and run.status == "interrupted" then
+      return false -- stopped partway, as the desktop leaves it: what it got to is all there is
+    end
+    if under_way(item.runId) then
+      return item.id ~= latest[item.runId] and item.status ~= "running" and item.status ~= "pending"
+    end
+    return answer[item.runId] ~= item.id
   end
 
   local function fold(first, last, level, text)
@@ -465,7 +476,10 @@ local function render_lines(view)
       end
       local run = runs[item.runId]
       local label
-      if not seen_run[item.runId] then
+      if under_way(item.runId) then
+        -- No time: it would stand still between one step and the next.
+        label = "Working"
+      elseif not seen_run[item.runId] then
         -- The run's whole time, its answer included, as the desktop counts it.
         local from = work.seconds(run and (run.startedAt or run.requestedAt)) or work.seconds(group[1].startedAt or group[1].updatedAt)
         local to = work.seconds(run and run.completedAt)
@@ -607,6 +621,24 @@ local function render(view)
   vim.bo[view.buf].modifiable = true
   if old_end > first or new_end > first then
     vim.api.nvim_buf_set_lines(view.buf, first, old_end, false, vim.list_slice(lines, first + 1, new_end))
+  end
+  -- Neovim works fold levels out again only around lines that change, so a line whose text stays
+  -- while its level moves (a step going into a work fold) keeps the old one. Rewrite those.
+  for _, win in ipairs(wins) do
+    -- nvim_win_call hands back one value.
+    local stale = vim.api.nvim_win_call(win, function()
+      local lo, hi
+      for lnum = 1, #lines do
+        local want = tonumber(((folds.lines[lnum] or "0"):gsub("^>", "")))
+        if vim.fn.foldlevel(lnum) ~= want then
+          lo, hi = lo or lnum, lnum
+        end
+      end
+      return lo and { lo, hi } or nil
+    end)
+    if stale then
+      vim.api.nvim_buf_set_lines(view.buf, stale[1] - 1, stale[2], false, vim.list_slice(lines, stale[1], stale[2]))
+    end
   end
   vim.bo[view.buf].modifiable = false
   vim.bo[view.buf].modified = false

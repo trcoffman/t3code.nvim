@@ -32,7 +32,7 @@ local T3_TOOLS = {
   unwatch_pull_request = { label = "Stopped watching a pull request", action = "unwatch-pr" },
   schedule_task = { label = "Scheduled a task", action = "schedule-create", count = { "task", "tasks" }, verb = "Scheduled" },
   request_secret = { label = "Asked for a secret", action = "secret-request" },
-  send_to_user = { label = "Showed you a message", action = "send-to-user" },
+  send_to_user = { label = "Showed you a message", action = "send-to-user", count = { "message", "messages" }, verb = "Showed you" },
   html_preview = { label = "Previewed HTML", action = "html-preview" },
   html_render = { label = "Rendered HTML", action = "html-render" },
 }
