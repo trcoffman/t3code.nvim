@@ -44,6 +44,7 @@ function M.attach(win)
     relativenumber = false,
     signcolumn = "no",
     foldcolumn = "0",
+    statuscolumn = "", -- the layout pads the docked panel; a float, or a split off the thread, starts bare
     cursorline = true,
     wrap = false,
     list = false,

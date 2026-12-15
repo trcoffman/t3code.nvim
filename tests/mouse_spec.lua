@@ -25,7 +25,7 @@ end
 
 lua([[
   local root = ...
-  vim.o.columns, vim.o.lines = 160, 40
+  vim.o.columns, vim.o.lines = 200, 40 -- wide enough to dock the thread panel beside the text
   vim.opt.rtp:prepend(root)
   dofile(root .. "/plugin/t3code.lua")
   local t3 = require("t3code")

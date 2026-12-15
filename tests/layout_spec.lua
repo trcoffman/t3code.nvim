@@ -213,14 +213,16 @@ do -- the thread panel comes and goes with the screen's width, as when a kitty s
     vim.wait(50)
   end
   local wide = vim.o.columns
-  resize(160)
+  -- Docked, the panel leaves the text its full 100 columns: the sidebar (50 here) and two separators.
+  local room = vim.api.nvim_win_get_width(vim.fn.bufwinid(require("t3code.ui.sidebar").buffer())) + require("t3code.ui.context").WIDTH + 2 + 100
+  resize(room)
   t3.open("A")
   check(panel(), "a wide screen shows the thread panel")
   local focused = vim.api.nvim_get_current_win()
-  resize(100)
-  check(not panel(), "narrowing the screen below 120 columns hides it")
+  resize(room - 1)
+  check(not panel(), "a screen too narrow for the text beside it hides it")
   check(vim.api.nvim_get_current_win() == focused, "and the thread keeps the focus")
-  resize(160)
+  resize(room)
   check(panel(), "widening it again brings the panel back")
   check(vim.api.nvim_get_current_win() == focused, "still without moving the focus")
 
@@ -250,7 +252,7 @@ do -- the thread panel comes and goes with the screen's width, as when a kitty s
   vim.cmd("normal gc")
   check(not floats() and vim.api.nvim_get_current_win() == focused, "and so does gc")
   vim.cmd("normal gc")
-  resize(160)
+  resize(room)
   check(not floats() and panel() and vim.api.nvim_get_current_win() == focused, "widening the screen docks the panel in the float's place")
   check(not layout.is_context_float(vim.api.nvim_get_current_win()), "with nothing left floating")
   resize(wide)
@@ -418,6 +420,33 @@ do -- the plan an agent proposes, and the task list it keeps while it works
   for _, step in ipairs(tasks.steps) do step.status = "completed" end
   check(show(tasks):match("^[^\n]*") == "· Tasks 3/3", "a finished list names no step")
   t3.client = client
+end
+
+-- How a wide screen's spare width is shared out (tests/wide_spec.lua checks it on a real screen).
+do
+  local layout = require("t3code.ui.layout")
+  -- The sidebar 42 wide, the panel 38, two separators: 182 columns leave the text exactly 100.
+  local function plan(columns, wanted, panel)
+    local p = layout.plan(columns, 42, panel ~= false and 38 or nil, 100, 8, wanted)
+    local right = p.pad_right + (panel ~= false and 39 or 0) + (p.outer_right > 0 and p.outer_right + 1 or 0)
+    local left = (p.outer_left > 0 and p.outer_left + 1 or 0) + p.side + 1 + p.pad_left
+    return p, ("side %d, pad %d/%d, spacers %d/%d, text %d at %d"):format(p.side, p.pad_left, p.pad_right, p.outer_left, p.outer_right, columns - left - right, left)
+  end
+  local function check_plan(columns, wanted, panel, expect, msg)
+    local _, got = plan(columns, wanted, panel)
+    check(got == expect, msg .. ": " .. got)
+  end
+  check_plan(182, nil, nil, "side 42, pad 0/0, spacers 0/0, text 100 at 43", "no room to spare: no padding, no spacers")
+  check_plan(192, nil, nil, "side 42, pad 5/5, spacers 0/0, text 100 at 48", "a little room pads both sides of the text")
+  check_plan(200, nil, nil, "side 42, pad 8/10, spacers 0/0, text 100 at 51", "past the padding, a sliver too narrow for a spacer pads instead")
+  check_plan(320, nil, nil, "side 42, pad 8/8, spacers 58/62, text 100 at 110", "a wide screen opens a spacer at each edge and centers the text")
+  check_plan(320, 70, nil, "side 70, pad 8/8, spacers 30/62, text 100 at 110", "a sidebar with long titles grows into the left spacer, and nothing else moves")
+  check_plan(320, 200, nil, "side 80, pad 8/8, spacers 20/62, text 100 at 110", "up to 80 columns")
+  check_plan(230, 200, nil, "side 56, pad 8/8, spacers 0/17, text 100 at 65", "or as far as the left side's share goes, without moving the text")
+  check_plan(200, 70, nil, "side 42, pad 8/10, spacers 0/0, text 100 at 51", "with no share to spare it keeps its width")
+  local p = plan(320, nil, false)
+  check(p.outer_left > 0 and p.outer_right > 0 and p.pad_right == 8, "with the panel hidden the text runs 8 wider before the right spacer")
+  check(layout.plan(320, 42, 38, false, 8).outer_left == 0, "max_width = false turns it all off")
 end
 
 vim.cmd(failures == 0 and "qa!" or "cq!")

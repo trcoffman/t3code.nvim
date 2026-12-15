@@ -135,6 +135,9 @@ end
 local state = { nodes = {}, collapsed = {}, expanded_all = {}, toggled_groups = {} }
 -- The width the user last resized the sidebar to; WIDTH until they do.
 local chosen_width = WIDTH
+local user_sized = false -- once dragged, the sidebar keeps that width instead of growing to fit
+local fitted ---@type integer|nil the width the layout last gave it, which is no one's choice
+local wanted = WIDTH ---@type integer the width its lines need to show in full, at the last render
 local subscribed = false
 
 --- Snoozed and Settled hold threads set aside, so their groups start folded.
@@ -165,6 +168,11 @@ local function render()
   state.width = win ~= -1 and vim.api.nvim_win_get_width(win) or nil
   local cols = win ~= -1 and state.width - vim.fn.getwininfo(win)[1].textoff or chosen_width
   local lines, marks, nodes = {}, {}, {}
+  -- The widest a line would be uncut: the layout widens the sidebar to it when the screen has room.
+  local need = WIDTH
+  local function needs(columns)
+    need = math.max(need, columns)
+  end
   local function add(text, node, hls)
     lines[#lines + 1] = text
     nodes[#lines] = node
@@ -186,6 +194,7 @@ local function render()
   local summary = filter.summary()
   if summary then
     local text = "Showing " .. summary
+    needs(vim.fn.strdisplaywidth(text) + 1)
     if vim.fn.strdisplaywidth(text) > cols - 1 then
       text = vim.fn.strcharpart(text, 0, cols - 2) .. "…"
     end
@@ -206,6 +215,7 @@ local function render()
     local icon = pickers.STATUS_ICON[thread.status] or "·"
     local title = thread.title:gsub("%s+", " ")
     local room = cols - 5 - #indent
+    needs(vim.fn.strdisplaywidth(title) + 5 + #indent)
     if vim.fn.strdisplaywidth(title) > room then
       title = vim.fn.strcharpart(title, 0, room - 1) .. "…"
     end
@@ -247,6 +257,7 @@ local function render()
       hls[#hls + 1] = { #meta, #meta + #segment[1], segment[2] }
       meta = meta .. segment[1]
     end
+    needs(vim.fn.strdisplaywidth(meta) + 1)
     if vim.fn.strdisplaywidth(meta) > cols - 1 then
       meta = vim.fn.strcharpart(meta, 0, cols - 2) .. "…"
     end
@@ -267,6 +278,7 @@ local function render()
     local note = urgent and " · " .. urgent or ""
     local name = group.name
     local room = cols - 5 - vim.fn.strdisplaywidth(count .. note)
+    needs(vim.fn.strdisplaywidth(name .. count .. note) + 5)
     if vim.fn.strdisplaywidth(name) > room then
       name = vim.fn.strcharpart(name, 0, math.max(0, room - 1)) .. "…"
     end
@@ -356,6 +368,10 @@ local function render()
     end
   end
   state.nodes = nodes
+  if need ~= wanted then
+    wanted = need
+    require("t3code.ui.layout").refit_soon()
+  end
 end
 
 local function schedule_render()
@@ -583,6 +599,19 @@ function M.width()
   return chosen_width
 end
 
+--- The width the sidebar's lines need to show in full, or nil once the user has sized it: then
+--- the width they chose is the one it keeps.
+---@return integer|nil
+function M.wanted_width()
+  return not user_sized and wanted or nil
+end
+
+--- The layout is about to give the sidebar `width`: no one's choice, so not one to remember.
+---@param width integer
+function M.fitted(width)
+  fitted = width
+end
+
 --- The sidebar buffer, created on first use.
 function M.buffer()
   if not valid() then
@@ -605,6 +634,7 @@ function M.attach(w)
     winfixwidth = true,
     winfixbuf = true,
     winbar = "",
+    statuscolumn = "",
     number = false,
     relativenumber = false,
     signcolumn = "no",
@@ -628,8 +658,9 @@ function M.attach(w)
           return
         end
         -- Left alone in its tab, the sidebar fills the screen: worth re-fitting, not remembering.
-        if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(win)) > 1 then
-          chosen_width = vim.api.nvim_win_get_width(win)
+        local width = vim.api.nvim_win_get_width(win)
+        if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(win)) > 1 and width ~= fitted then
+          chosen_width, user_sized = width, true
         end
         render()
       end,

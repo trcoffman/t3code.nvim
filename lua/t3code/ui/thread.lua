@@ -308,7 +308,9 @@ local function composer_hint(view, last, win)
   if not thread or last < 1 then
     return
   end
-  local width = math.max(30, (win and vim.api.nvim_win_get_width(win) or 80) - 4)
+  -- The text's width: the layout pads the window on the left.
+  local cols = win and (vim.api.nvim_win_get_width(win) - require("t3code.ui.layout").padding(win)) or 80
+  local width = math.max(30, cols - 4)
   local function row(text, hl)
     local pad = math.max(0, width - 2 - vim.fn.strdisplaywidth(text))
     return { { "│ ", "FloatBorder" }, { text .. (" "):rep(pad), hl }, { " │", "FloatBorder" } }
@@ -522,6 +524,7 @@ function M.compose(opts)
   vim.wo.winfixwidth = false
   vim.wo.cursorline = false
   vim.wo.wrap = true
+  vim.wo.statuscolumn = "" -- split off the thread, it would keep the thread's padding
   vim.cmd("enew")
   local buf = vim.api.nvim_get_current_buf()
   vim.bo[buf].buftype = "acwrite"
@@ -878,7 +881,38 @@ function M.winbar()
     or { { "i", "write" }, { { "m", "M", "P" }, "settings" }, { "D", "changes" }, { "q", "back" } }
   -- The model, access, and Plan chips, and each key named on the right, are buttons.
   local chips = thread and require("t3code.settings").summary(require("t3code").thread_settings(view.thread_id, view.chosen), true, thread._env, "") or ""
-  return "%#Title# " .. icon .. " " .. title .. " %#Comment#· " .. status .. (thread and thread.branch and ("  " .. thread.branch:gsub("%%", "%%%%")) or "") .. "  %#Special#" .. chips .. "%#Comment#%=  " .. M.key_hints(keys) .. " "
+  local win = vim.api.nvim_get_current_win()
+  -- In line with the text, past the padding the layout puts beside it.
+  local pad = (" "):rep(require("t3code.ui.layout").padding(win))
+  local branch = thread and thread.branch and ("  " .. thread.branch:gsub("%%", "%%%%")) or ""
+  local hints = "  " .. M.key_hints(keys) .. " "
+  local function left(name, with_branch)
+    return pad .. "%#Title# " .. icon .. " " .. name .. " %#Comment#· " .. status .. (with_branch and branch or "") .. "  %#Special#" .. chips
+  end
+  -- Measured here, not with nvim_eval_statusline: this runs while Neovim builds the winbar, and
+  -- building another from inside it corrupts the one being built.
+  local function width(text)
+    local plain = text:gsub("%%#[^#]*#", ""):gsub("%%%d*@[^@]*@", ""):gsub("%%%d*[XT]", ""):gsub("%%%%", "%%")
+    return vim.fn.strdisplaywidth(plain)
+  end
+  -- Too long for the window, Neovim would cut the title from its start. Drop the branch, then
+  -- shorten the title, then drop the keys, which the box under the transcript also names.
+  local room = vim.api.nvim_win_get_width(win)
+  local title_width = vim.fn.strdisplaywidth(title)
+  local with_branch = width(left("", true)) + title_width + width(hints) <= room
+  local fixed = width(left("", with_branch))
+  if fixed + math.min(title_width, 24) + width(hints) > room then
+    hints = ""
+  end
+  local fit = math.max(8, room - fixed - width(hints))
+  if title_width > fit then
+    local plain = ((thread and thread.title) or view.thread_id)
+    while vim.fn.strdisplaywidth(plain) > fit - 1 do
+      plain = vim.fn.strcharpart(plain, 0, vim.fn.strchars(plain) - 1)
+    end
+    title = (vim.trim(plain) .. "…"):gsub("%%", "%%%%")
+  end
+  return left(title, with_branch) .. "%#Comment#%=" .. hints
 end
 
 --- "i write · m M P settings" for a statusline, each key a button that presses it.
@@ -985,6 +1019,13 @@ function M.open(thread_id)
       views[thread_id] = nil
     end,
   })
+end
+
+--- Redraws the open threads, for the box under the transcript to fit a window that changed width.
+function M.redraw()
+  for _, view in pairs(views) do
+    schedule_render(view)
+  end
 end
 
 --- A thread's turn items in display order, as the stream last reported them.
