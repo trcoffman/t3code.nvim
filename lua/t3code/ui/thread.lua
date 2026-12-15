@@ -399,7 +399,8 @@ local function render_lines(view)
       return false -- stopped partway, as the desktop leaves it: what it got to is all there is
     end
     if under_way(item.runId) then
-      return item.id ~= latest[item.runId] and item.status ~= "running" and item.status ~= "pending"
+      -- What the agent says as it goes stays in view, as the desktop's does: it is what it is doing.
+      return item.type ~= "assistant_message" and item.id ~= latest[item.runId] and item.status ~= "running" and item.status ~= "pending"
     end
     return answer[item.runId] ~= item.id
   end
@@ -475,10 +476,31 @@ local function render_lines(view)
         j = j + 1
       end
       local run = runs[item.runId]
-      local label
+      local label, thought
       if under_way(item.runId) then
-        -- No time: it would stand still between one step and the next.
-        label = "Working"
+        -- The steps since the agent last said something are what it is working on now: their line
+        -- says so, with its latest thought. No time: it would stand still between steps.
+        local trailing, live = true, nil
+        for k = j, #view.items do
+          local later = view.items[k]
+          if later.runId == item.runId and later.type == "assistant_message" then
+            trailing = false
+          end
+          if later.id == latest[item.runId] then
+            live = later
+          end
+        end
+        if trailing then
+          label = "Working"
+          if not (live and live.type == "reasoning") then
+            for k = #group, 1, -1 do
+              if group[k].type == "reasoning" and work.gist(group[k].text) ~= "" then
+                thought = work.gist(group[k].text)
+                break
+              end
+            end
+          end
+        end
       elseif not seen_run[item.runId] then
         -- The run's whole time, its answer included, as the desktop counts it.
         local from = work.seconds(run and (run.startedAt or run.requestedAt)) or work.seconds(group[1].startedAt or group[1].updatedAt)
@@ -498,8 +520,14 @@ local function render_lines(view)
         label = (from and to and to >= from) and ("Continued for " .. work.duration(to - from)) or "Continued"
       end
       seen_run[item.runId] = true
-      local summary = work.summary(group)
-      local header = label .. (summary ~= "" and (" · " .. summary) or "")
+      local parts = {}
+      for _, part in ipairs({ label or false, thought or false, work.summary(group) }) do
+        if part and part ~= "" then
+          parts[#parts + 1] = part
+        end
+      end
+      local header = #parts > 0 and table.concat(parts, " · ") or "Steps"
+
       local start = #lines + 1
       lines[start] = "▾ " .. header
       folds.headers[#folds.headers + 1] = start
