@@ -476,4 +476,32 @@ do
   check(layout.plan(320, 42, 38, false, 8).outer_left == 0, "max_width = false turns it all off")
 end
 
+do -- snacks.image redraws a thread buffer on a timer, so a redraw can come after the buffer is gone
+  local seen = {}
+  local config = { doc = { max_width = 80, max_height = 40 } }
+  local doc = {
+    attach = function() end,
+    find_visible = function(b, cb)
+      seen[#seen + 1] = b
+      cb({})
+    end,
+  }
+  local saved = package.loaded.snacks
+  package.loaded.snacks = { image = { doc = doc, config = config } }
+  local attachments = require("t3code.attachments")
+  local live, gone = vim.api.nvim_create_buf(false, true), vim.api.nvim_create_buf(false, true)
+  attachments.attach(live, { width = 40, height = 12 })
+  attachments.attach(gone, { width = 40, height = 12 })
+  vim.api.nvim_buf_delete(gone, { force = true })
+  local ok, err = pcall(doc.find_visible, gone, function() end)
+  check(ok and #seen == 0, "a redraw for a deleted thread buffer does nothing: " .. tostring(err))
+  local width
+  doc.find_visible(live, function()
+    width = config.doc.max_width
+  end)
+  check(width == 40 and config.doc.max_width == 80, "and a live one still draws its images at the thread's size")
+  package.loaded.snacks = saved
+  vim.api.nvim_buf_delete(live, { force = true })
+end
+
 vim.cmd(failures == 0 and "qa!" or "cq!")

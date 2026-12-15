@@ -234,6 +234,11 @@ function M.attach(buf, size)
     scaling_installed = true
     local find_visible = doc.find_visible
     doc.find_visible = function(b, cb)
+      -- snacks schedules its redraws, so one can come for a thread buffer that opening another
+      -- thread has since deleted: nothing to draw there.
+      if not vim.api.nvim_buf_is_valid(b) then
+        return
+      end
       local sized = vim.b[b].t3code_image_size
       if not sized then
         return find_visible(b, cb)
