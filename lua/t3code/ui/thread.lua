@@ -52,6 +52,17 @@ local function tail(text, count)
   return out
 end
 
+--- Inline code that holds any text: fenced by more backticks than the text's longest run of them.
+local function code(text)
+  local longest = 0
+  for run in text:gmatch("`+") do
+    longest = math.max(longest, #run)
+  end
+  local pad = (text:find("^`") or text:find("`$")) and " " or ""
+  local fence = ("`"):rep(longest + 1)
+  return fence .. pad .. text .. pad .. fence
+end
+
 local root ---@type string|nil the open thread's checkout, so paths read relative to it
 
 local function relative(text)
@@ -116,7 +127,8 @@ local renderers = {
         return file and ("![%s](%s)"):format(name, file) or ("󰋩 `%s`"):format(name)
       end)
     end
-    vim.list_extend(lines, util.lines(text))
+    -- Trailing blank lines would stack on the one between items.
+    vim.list_extend(lines, util.lines((text:gsub("%s+$", ""))))
     return lines
   end,
   reasoning = function(item)
@@ -138,7 +150,15 @@ local renderers = {
       return { "· Workspace ready" }
     end
     -- A quote, not a fence: a closed fold over a fenced block shows the renderer's code bar, not the command.
-    local lines = { "> $ " .. (item.input or "") .. (item.status == "running" and "  ▍" or "") }
+    -- Every line of it: a heredoc's fences, tables and headings would otherwise be the transcript's
+    -- own Markdown, and a fence they leave open runs to the end of the thread.
+    local lines = {}
+    for i, line in ipairs(util.lines(((item.input or ""):gsub("\r\n?", "\n")))) do
+      lines[i] = (i == 1 and "> $ " or "> ") .. line
+    end
+    if item.status == "running" then
+      lines[#lines] = lines[#lines] .. "  ▍"
+    end
     for _, line in ipairs(tail(item.output, OUTPUT_TAIL)) do
       lines[#lines + 1] = "> " .. line
     end
@@ -152,15 +172,19 @@ local renderers = {
     return { ("✎ `%s`%s"):format(relative(item.fileName), stats) }
   end,
   approval_request = function(item)
-    local what = relative(item.prompt or item.reason or item.requestKind or "")
+    -- Often a command, so it can run to many lines: the first names it, a quote holds it whole.
+    local what = util.lines((relative(item.prompt or item.reason or item.requestKind or ""):gsub("\r\n?", "\n")))
+    local first = code(what[1] .. (#what > 1 and " …" or ""))
     if item.status == "waiting" then
-      return {
-        ("### ⚠ Approval needed: `%s`"):format(what),
-        "",
-        "*`a` accept · `A` accept for session · `d` decline*",
-      }
+      local lines = { ("### ⚠ Approval needed: %s"):format(first), "" }
+      if #what > 1 then
+        vim.list_extend(lines, quote(table.concat(what, "\n")))
+        lines[#lines + 1] = ""
+      end
+      lines[#lines + 1] = "*`a` accept · `A` accept for session · `d` decline*"
+      return lines
     end
-    return { ("✓ Answered: `%s`"):format(what) }
+    return { ("✓ Answered: %s"):format(first) }
   end,
   user_input_request = function(item)
     local waiting = item.status == "waiting" or (item.questionAnswer == nil and item.status ~= "completed" and item.status ~= "cancelled")

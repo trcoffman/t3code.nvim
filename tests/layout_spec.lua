@@ -419,6 +419,33 @@ do -- the plan an agent proposes, and the task list it keeps while it works
   check(not show(tasks):find("in progress", 1, true), "a step left running by a run that ended is not in progress")
   for _, step in ipairs(tasks.steps) do step.status = "completed" end
   check(show(tasks):match("^[^\n]*") == "· Tasks 3/3", "a finished list names no step")
+
+  -- A heredoc that writes Markdown: its fence closes on a line that is not a closing fence.
+  local heredoc = { id = "3", type = "command_execution", status = "completed", output = "done",
+    input = "python3 - <<'PY'\ns = \"\"\"## Usage\n\n| a | b |\n|---|---|\n\n```bash\nrun \\\n  it\n```\"\"\"\nPY" }
+  local reply = { id = "4", type = "assistant_message", text = "**Done:**\n- [README.md](/abs/README.md:3)\n  - nested\n\n" }
+  local text = show(heredoc, reply)
+  local block = text:match("^(.-)\n\n## Assistant")
+  check(block and not block:find("\n[^>]") , "every line of a command stays in its quote:\n" .. text)
+  check(text:find("> $ python3 - <<'PY'\n> s = \"\"\"## Usage\n", 1, true) ~= nil, "with the prompt on its first line")
+  check(text:sub(-#"  - nested\n") == "  - nested\n", "a message's trailing blank lines are dropped")
+  local tree = vim.treesitter.get_parser(0, "markdown"):parse()[1]
+  local reply_row = #vim.split(block, "\n") + 2
+  local node = tree:root():named_descendant_for_range(reply_row, 0, reply_row, 0)
+  local inside = false
+  while node do
+    inside = inside or node:type() == "fenced_code_block"
+    node = node:parent()
+  end
+  check(not inside, "and the fence it leaves open does not swallow the reply after it")
+  check(vim.fn.foldtextresult(1) == "▸ $ python3 - <<'PY'  (11 lines)", "folded to the command's first line: " .. vim.fn.foldtextresult(1))
+
+  local approval = { id = "5", type = "approval_request", status = "waiting", prompt = "git log `--oneline`\n  | head" }
+  text = show(approval)
+  check(text:find("### ⚠ Approval needed: ``git log `--oneline` …``\n\n> git log `--oneline`\n>   | head\n\n*`a`", 1, true) ~= nil,
+    "an approval of a long command names its first line and quotes it whole:\n" .. text)
+  approval.status = "completed"
+  check(show(approval) == "✓ Answered: ``git log `--oneline` …``\n", "and once answered, names it")
   t3.client = client
 end
 
