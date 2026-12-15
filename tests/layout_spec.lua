@@ -449,6 +449,85 @@ do -- the plan an agent proposes, and the task list it keeps while it works
   t3.client = client
 end
 
+do -- a finished turn's work folds to one line, and each step in it to its own
+  local client = t3.client
+  local on_item
+  t3.client = function()
+    return { status = "connected", stream = function(_, _, _, handlers) on_item = handlers.on_item return { cancel = function() end } end }
+  end
+  store.threads.W = { id = "W", projectId = "p1", title = "W", status = "running", activeRunId = "r1" }
+  t3.open("W")
+  local runs = { { id = "r1", status = "running", startedAt = "2026-12-15T22:21:10.000Z", completedAt = vim.NIL } }
+  local items = {
+    { id = "u", runId = "r1", type = "user_message", text = "start a thread" },
+    { id = "t", runId = "r1", type = "reasoning", text = "I need the launch tool. Then the project.\nMore of it." },
+    { id = "c", runId = "r1", type = "command_execution", status = "completed", input = "ls", output = "a\nb" },
+    { id = "p", runId = "r1", type = "dynamic_tool", toolName = "mcp__t3-code__t3_project_list", title = "mcp__t3-code__t3_project_list",
+      input = { limit = 5 }, output = "one\ntwo" },
+    { id = "m", runId = "r1", type = "assistant_message", text = "Looking at it.\n\n```lua\nunclosed" },
+    { id = "f", runId = "r1", type = "file_change", fileName = "lua/x.lua", additions = 1, deletions = 0 },
+    { id = "a", runId = "r1", type = "assistant_message", text = "I started it." },
+    { id = "k", runId = "r1", type = "checkpoint", files = { {} } },
+  }
+  local function show()
+    on_item({ kind = "snapshot", snapshotSequence = 1, projection = { runs = runs, turnItems = items } })
+    vim.wait(150)
+    return vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  end
+  local function find(lines, pattern)
+    for i, line in ipairs(lines) do
+      if line:find(pattern) then return i end
+    end
+  end
+
+  local lines = show()
+  check(not find(lines, "Worked for"), "a run under way is not folded away")
+  check(vim.fn.foldtextresult(find(lines, "^> %*thinking%*")) == "▸ Thought · I need the launch tool.", "a thought folds to its gist: " .. vim.fn.foldtextresult(find(lines, "^> %*thinking%*")))
+  check(lines[find(lines, "Listed projects")] == "· Listed projects", "a T3 Code tool goes by the desktop's name for it")
+
+  store.threads.W.activeRunId, runs[1].status, runs[1].completedAt = nil, "completed", "2026-12-15T22:21:34.182Z"
+  lines = show()
+  local header = find(lines, "^▾ ")
+  check(lines[header] == "▾ Worked for 24s · Ran 1 command, changed 1 file, and performed 1 other action",
+    "once it ends, its work is one line saying how long and what it did: " .. tostring(lines[header]))
+  check(header == 5 and lines[3] == "start a thread", "under the prompt")
+  check(vim.fn.foldclosed(header) == header and vim.fn.foldtextresult(header) == "▸ " .. lines[header]:sub(#"▾ " + 1), "folded: " .. vim.fn.foldtextresult(header))
+  local answer = find(lines, "^## Assistant")
+  check(answer and lines[answer + 2] == "I started it." and vim.fn.foldlevel(answer) == 0, "the answer stays out of it")
+  check(vim.fn.foldclosedend(header) == answer - 2, "which holds everything between: " .. vim.fn.foldclosedend(header))
+  check(find(lines, "^◆ checkpoint") > answer, "and the checkpoint after it")
+
+  vim.cmd(header .. "foldopen")
+  local function closed_as(pattern)
+    local lnum = find(lines, pattern)
+    return lnum and vim.fn.foldclosed(lnum) == lnum and vim.fn.foldtextresult(lnum)
+  end
+  check(closed_as("^> %*thinking%*") == "▸ Thought · I need the launch tool.", "opened, each step is a row of its own")
+  check(closed_as("^> %$ ls") == "▸ $ ls  (2 lines)", "a command, to its command: " .. tostring(closed_as("^> %$ ls")))
+  check(closed_as("^· Listed projects") == "▸ Listed projects", "a tool, to its name")
+  local tool = find(lines, "^· Listed projects")
+  check(lines[tool + 1] == '> {"limit":5}' and lines[tool + 3] == "> one", "over what it was given and gave back")
+  check(closed_as("^> Looking at it") == "▸ Looking at it.", "what the agent said on the way, to its first sentence")
+  check(lines[find(lines, "^✎")] == "✎ `lua/x.lua`  (+1 −0)" and vim.fn.foldlevel(find(lines, "^✎")) == 1, "a changed file is a row that does not fold")
+  local tree = vim.treesitter.get_parser(0, "markdown"):parse()[1]
+  local node = tree:root():named_descendant_for_range(answer - 1, 0, answer - 1, 0)
+  local inside = false
+  while node do
+    inside = inside or node:type() == "fenced_code_block" or node:type() == "block_quote"
+    node = node:parent()
+  end
+  check(not inside, "a fence it left open does not reach the answer")
+
+  -- A steer splits the work, and what follows it says how long it went on.
+  table.insert(items, 7, { id = "s", runId = "r1", type = "user_message", inputIntent = "steer", text = "also this" })
+  table.insert(items, 8, { id = "c2", runId = "r1", type = "command_execution", status = "completed", input = "pwd",
+    startedAt = "2026-12-15T22:21:20.000Z", completedAt = "2026-12-15T22:21:23.500Z" })
+  lines = show()
+  local second = find(lines, "^▾ Continued")
+  check(second and lines[second] == "▾ Continued for 3.5s · Ran 1 command", "after a steer: " .. tostring(second and lines[second]))
+  t3.client = client
+end
+
 -- How a wide screen's spare width is shared out (tests/wide_spec.lua checks it on a real screen).
 do
   local layout = require("t3code.ui.layout")

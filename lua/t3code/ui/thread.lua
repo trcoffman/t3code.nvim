@@ -3,6 +3,7 @@
 local store = require("t3code.store")
 local util = require("t3code.util")
 local mouse = require("t3code.ui.mouse")
+local work = require("t3code.ui.work")
 
 local M = {}
 
@@ -20,7 +21,9 @@ local OUTPUT_TAIL = 15
 ---@field render_timer uv.uv_timer_t|nil
 ---@field refetch_timer uv.uv_timer_t|nil
 ---@field projection table|nil
----@field folds { [1]: integer, [2]: integer }[]  line ranges of the command blocks and task lists
+---@field folds { [1]: integer, [2]: integer }[]  line ranges of the folds: finished turns' work, and the steps in it
+---@field fold_levels table<integer, string>  each line's 'foldexpr' level
+---@field fold_text table<integer, string>  what a closed fold shows, by its first line, when its line does not say it
 ---@field targets table<integer, table>  line -> what a click on it does
 ---@field box { pending: boolean, [integer]: { segments: table[], sep: string } }|nil  the composer box's rows, by row under the last line
 ---@field chosen table<string, any>  settings picked here that the shell has not caught up with
@@ -61,6 +64,27 @@ local function code(text)
   local pad = (text:find("^`") or text:find("`$")) and " " or ""
   local fence = ("`"):rep(longest + 1)
   return fence .. pad .. text .. pad .. fence
+end
+
+--- A tool's input or output as text: a string as it is, anything else as JSON on one line.
+---@return string|nil
+local function detail(value)
+  if value == nil or value == vim.NIL then
+    return nil
+  end
+  if type(value) ~= "string" then
+    local ok, json = pcall(vim.json.encode, value)
+    value = ok and json or vim.inspect(value)
+    if value == "{}" or value == "[]" then
+      return nil
+    end
+    -- One line, which wraps; cut short, since the step's name says what it was.
+    if vim.fn.strchars(value) > 400 then
+      value = vim.fn.strcharpart(value, 0, 399) .. "…"
+    end
+  end
+  value = vim.trim((value:gsub("\r\n?", "\n")))
+  return value ~= "" and value or nil
 end
 
 local root ---@type string|nil the open thread's checkout, so paths read relative to it
@@ -138,12 +162,26 @@ local renderers = {
       local text = vim.trim(last[#last] or "")
       return { "> *thinking* ▍ " .. (#text > 90 and text:sub(1, 90) .. "…" or text) }
     end
+    -- Folded to its gist, so it can be whole.
     local lines = { "> *thinking*" }
-    vim.list_extend(lines, quote(item.text, 3))
+    vim.list_extend(lines, quote(item.text))
     return lines
   end,
   dynamic_tool = function(item)
-    return { "· " .. relative(item.title or item.toolName or "tool") }
+    -- Folded to its name, over what it was given and what it gave back.
+    local lines = { "· " .. relative(work.label(item)) }
+    local input = detail(item.input)
+    if input then
+      lines[#lines + 1] = "> " .. relative(input)
+    end
+    local output = not item.outputOmitted and detail(item.output)
+    if output then
+      lines[#lines + 1] = input and ">" or nil
+      for _, line in ipairs(tail(output, OUTPUT_TAIL)) do
+        lines[#lines + 1] = "> " .. relative(line)
+      end
+    end
+    return lines
   end,
   command_execution = function(item)
     if item.title == "Workspace ready" then
@@ -159,8 +197,11 @@ local renderers = {
     if item.status == "running" then
       lines[#lines] = lines[#lines] .. "  ▍"
     end
-    for _, line in ipairs(tail(item.output, OUTPUT_TAIL)) do
-      lines[#lines + 1] = "> " .. line
+    -- The server can leave a finished command's output off the stream.
+    if item.output and item.output:find("%S") then
+      for _, line in ipairs(tail(item.output, OUTPUT_TAIL)) do
+        lines[#lines + 1] = "> " .. line
+      end
     end
     if item.exitCode and item.exitCode ~= 0 then
       lines[#lines + 1] = ("> *exit %d*"):format(item.exitCode)
@@ -280,13 +321,42 @@ local function flatten(lines)
   return flat
 end
 
+-- Steps folded on their own: their first line names them.
+local FOLDED = { command_execution = true, todo_list = true, reasoning = true, dynamic_tool = true }
+
+-- What a finished turn's work fold leaves out, as the desktop's does: the prompt, the answer, and
+-- what is there to be read or answered.
+local SHOWN = {
+  user_message = true, proposed_plan = true, user_input_request = true, error = true, checkpoint = true,
+  notification = true, compaction = true, handoff = true, fork = true, run_interrupt_request = true, run_interrupt_result = true,
+}
+
+-- A run in one of these is still under way, or was stopped, so its work is not folded away.
+local UNSETTLED = { preparing = true, queued = true, starting = true, running = true, waiting = true, interrupted = true }
+
+--- What a closed fold over one step shows, when its first line does not say it well.
+---@param item table
+---@return string|nil
+local function step_text(item)
+  if item.type == "reasoning" then
+    local gist = work.gist(item.text)
+    return "Thought" .. (gist ~= "" and (" · " .. gist) or "")
+  elseif item.type == "assistant_message" then
+    return work.gist(item.text)
+  elseif item.type == "dynamic_tool" then
+    return relative(work.label(item))
+  end
+end
+
 ---@param view t3code.ThreadView
----@return string[] lines, { [1]: integer, [2]: integer }[] folds  command blocks and task lists, closed until opened
+---@return string[] lines
+---@return { lines: table<integer, string>, folds: { [1]: integer, [2]: integer }[], text: table<integer, string>, headers: integer[] } folds
+---  each line's fold level for 'foldexpr', each fold's range, what a closed one shows, and the work folds' first lines
 ---@return table<integer, { key: string|nil, keys: boolean|nil, file: string|nil }> targets  what a click on a line does
 local function render_lines(view)
   local thread = store.threads[view.thread_id]
-  local project = thread and store.projects[thread.projectId]
-  local lines, folds, targets = {}, {}, {}
+  local lines, targets = {}, {}
+  local folds = { lines = {}, folds = {}, text = {}, headers = {} }
   if #view.items == 0 then
     lines[1] = "*Loading…*"
   end
@@ -294,27 +364,140 @@ local function render_lines(view)
   if view.thread_id == last_shown then
     require("t3code.ui.layout").set_cwd(root)
   end
+
+  local runs = {}
+  for _, run in ipairs(view.projection and view.projection.runs or {}) do
+    runs[run.id] = run
+  end
+  -- A run's answer is the last thing it said; what it said before is part of its work.
+  local answer = {}
   for _, item in ipairs(view.items) do
+    if item.type == "assistant_message" and item.runId then
+      answer[item.runId] = item.id
+    end
+  end
+  local function settled(run_id)
+    if thread and thread.activeRunId == run_id then
+      return false
+    end
+    local run = runs[run_id]
+    return not (run and UNSETTLED[run.status])
+  end
+  local function is_work(item)
+    if not item.runId or SHOWN[item.type] or item.streaming or answer[item.runId] == item.id then
+      return false
+    end
+    if item.type == "approval_request" and item.status == "waiting" then
+      return false
+    end
+    return settled(item.runId)
+  end
+
+  local function fold(first, last, level, text)
+    folds.lines[first] = ">" .. level
+    for lnum = first + 1, last do
+      folds.lines[lnum] = tostring(level)
+    end
+    folds.folds[#folds.folds + 1] = { first, last }
+    folds.text[first] = text
+  end
+
+  --- Adds an item's lines; inside a work fold, `level` is 1 and `blank` ends a step that needs one.
+  local function add(item, level, blank)
     local render = renderers[item.type]
-    local item_lines = flatten(render and render(item, view) or { ("· %s"):format(item.type:gsub("_", " ")) })
-    if #item_lines > 0 then
-      if (item.type == "command_execution" or item.type == "todo_list") and #item_lines > 1 then
-        folds[#folds + 1] = { #lines + 1, #lines + #item_lines }
-      elseif item.type == "file_change" and item.fileName then
-        targets[#lines + 1] = { file = item.fileName }
-      elseif item.type == "checkpoint" then
-        targets[#lines + 1] = { key = "D" }
-      elseif item.type == "approval_request" or item.type == "user_input_request" then
-        for i, line in ipairs(item_lines) do
-          if line:match("^%*`%a`") then
-            targets[#lines + i] = { keys = true } -- "*`a` accept · `d` decline*": each names its key
-          elseif item.type == "user_input_request" and line:match("^%d+%. ") then
-            targets[#lines + i] = { key = "a" } -- an option: answering starts with the picker
-          end
+    local item_lines
+    if level and item.type == "assistant_message" then
+      -- Said along the way: a quote, which no Markdown in it can leak out of.
+      item_lines = quote(table.concat(vim.list_slice(render(item, view), 3), "\n"))
+    else
+      item_lines = flatten(render and render(item, view) or { ("· %s"):format(item.type:gsub("_", " ")) })
+    end
+    if #item_lines == 0 then
+      return
+    end
+    local start = #lines + 1
+    if item.type == "file_change" and item.fileName then
+      targets[start] = { file = item.fileName }
+    elseif item.type == "checkpoint" then
+      targets[start] = { key = "D" }
+    elseif item.type == "approval_request" or item.type == "user_input_request" then
+      for i, line in ipairs(item_lines) do
+        if line:match("^%*`%a`") then
+          targets[start + i - 1] = { keys = true } -- "*`a` accept · `d` decline*": each names its key
+        elseif item.type == "user_input_request" and line:match("^%d+%. ") then
+          targets[start + i - 1] = { key = "a" } -- an option: answering starts with the picker
         end
       end
-      vim.list_extend(lines, item_lines)
+    end
+    vim.list_extend(lines, item_lines)
+    if level then
+      -- One step to a row: only a quote needs a blank line after it, or the next row would join it.
+      local block = #item_lines > 1 or item_lines[1]:match("^>") ~= nil
+      if block and blank then
+        lines[#lines + 1] = ""
+      end
+      if #lines > start then
+        fold(start, #lines, 2, step_text(item))
+      else
+        folds.lines[start] = "1"
+      end
+    else
+      if FOLDED[item.type] and #item_lines > 1 then
+        fold(start, #lines, 1, step_text(item))
+      end
       lines[#lines + 1] = ""
+    end
+  end
+
+  local seen_run = {}
+  local i = 1
+  while i <= #view.items do
+    local item = view.items[i]
+    if not is_work(item) then
+      add(item)
+      i = i + 1
+    else
+      -- The steps of one run up to the next thing that is shown, under a line that stands for them.
+      local group, j = {}, i
+      while j <= #view.items and is_work(view.items[j]) and view.items[j].runId == item.runId do
+        group[#group + 1] = view.items[j]
+        j = j + 1
+      end
+      local run = runs[item.runId]
+      local label
+      if not seen_run[item.runId] then
+        -- The run's whole time, its answer included, as the desktop counts it.
+        local from = work.seconds(run and (run.startedAt or run.requestedAt)) or work.seconds(group[1].startedAt or group[1].updatedAt)
+        local to = work.seconds(run and run.completedAt)
+        if not to then
+          for _, other in ipairs(view.items) do
+            if other.runId == item.runId then
+              to = math.max(to or 0, work.seconds(other.completedAt or other.updatedAt) or 0)
+            end
+          end
+        end
+        label = (from and to and to >= from) and ("Worked for " .. work.duration(to - from)) or "Worked"
+      else
+        -- After a steer: the time since it.
+        local from = work.seconds(group[1].startedAt or group[1].updatedAt)
+        local to = work.seconds(group[#group].completedAt or group[#group].updatedAt)
+        label = (from and to and to >= from) and ("Continued for " .. work.duration(to - from)) or "Continued"
+      end
+      seen_run[item.runId] = true
+      local summary = work.summary(group)
+      local header = label .. (summary ~= "" and (" · " .. summary) or "")
+      local start = #lines + 1
+      lines[start] = "▾ " .. header
+      folds.headers[#folds.headers + 1] = start
+      for k, step in ipairs(group) do
+        add(step, 1, k < #group)
+      end
+      -- Its steps have set their own levels, inside this one.
+      folds.lines[start] = ">1"
+      folds.folds[#folds.folds + 1] = { start, #lines }
+      folds.text[start] = header
+      lines[#lines + 1] = ""
+      i = j
     end
   end
   return lines, folds, targets
@@ -397,7 +580,7 @@ local function render(view)
     return
   end
   local lines, folds, targets = render_lines(view)
-  view.folds, view.targets = folds, targets
+  view.folds, view.fold_levels, view.fold_text, view.targets = folds.folds, folds.lines, folds.text, targets
   local thread = store.threads[view.thread_id]
   local name = ("t3code://%s [%s]"):format(((thread and thread.title) or "thread"):gsub("[/\n]", " "), view.thread_id:sub(-6))
   if vim.api.nvim_buf_get_name(view.buf) ~= name then
@@ -428,6 +611,10 @@ local function render(view)
   vim.bo[view.buf].modifiable = false
   vim.bo[view.buf].modified = false
   composer_hint(view, #lines, wins[1])
+  -- An open work fold's first line is a heading for its steps, not something the agent said.
+  for _, lnum in ipairs(folds.headers) do
+    vim.api.nvim_buf_set_extmark(view.buf, ns, lnum - 1, 0, { end_col = #lines[lnum], hl_group = "Comment" })
+  end
   for _, win in ipairs(wins) do
     if following[win] then
       vim.api.nvim_win_set_cursor(win, { #lines, 0 })
@@ -866,25 +1053,32 @@ local function set_keymaps(view)
   end)
 end
 
---- Command blocks and task lists are folded until opened (`za`): the agent runs many commands and
---- rewrites its list as it goes, and the answer is what you read.
+--- A finished turn's work folds to one line, and each step in it to its own (`za` opens one level,
+--- `zO` all of them); outside one, command blocks, task lists, thoughts and tool calls fold on
+--- their own. The agent does a great deal on the way to its answer, and the answer is what you read.
 ---@param lnum integer
 function M.foldexpr(lnum)
   local view = current_view(vim.api.nvim_get_current_buf())
-  for _, fold in ipairs(view and view.folds or {}) do
-    if lnum == fold[1] then
-      return ">1"
-    elseif lnum > fold[1] and lnum <= fold[2] then
-      return "1"
-    end
-  end
-  return "0"
+  return view and view.fold_levels and view.fold_levels[lnum] or "0"
 end
 
 function M.foldtext()
+  local view = current_view(vim.api.nvim_get_current_buf())
+  local text = view and view.fold_text and view.fold_text[vim.v.foldstart]
+  if text then
+    return "▸ " .. text
+  end
   local command = vim.fn.getline(vim.v.foldstart):gsub("^> ", ""):gsub("^· ", ""):gsub("%s*▍$", "")
-  local hidden = vim.v.foldend - vim.v.foldstart
-  local exit = vim.fn.getline(vim.v.foldend):match("^> %*exit (%d+)%*$")
+  local last = vim.v.foldend
+  -- A step inside a work fold ends with the blank line that keeps it apart from the next.
+  while last > vim.v.foldstart and vim.fn.getline(last) == "" do
+    last = last - 1
+  end
+  local hidden = last - vim.v.foldstart
+  if hidden == 0 then
+    return "▸ " .. command
+  end
+  local exit = vim.fn.getline(last):match("^> %*exit (%d+)%*$")
   return ("▸ %s  (%d line%s%s)"):format(command, hidden, hidden == 1 and "" or "s", exit and (", exit " .. exit) or "")
 end
 

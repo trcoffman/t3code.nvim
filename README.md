@@ -180,7 +180,14 @@ checkout`, Actions) open in a new tab whose directory is that file's repository,
 and `:terminal` work in the repository the thread belongs to, not the one nvim started in. Diffview
 tabs get the same.
 
-Command output is folded in the transcript, as `▋ $ cmd (N lines)`; `za` opens one.
+Once a turn finishes, the work before its answer folds to one line, as the desktop's does: how
+long it took and what it did, as `▸ Worked for 24s · Ran 3 commands and changed 2 files`. After a
+steer, the work that follows folds under its own `▸ Continued for …`. `za` (or a click) opens it to
+one row per step, each folded in turn: a thought to its gist (`▸ Thought · …`), a command to its
+command (`▸ $ cmd (N lines)`), a tool to its name (T3 Code's own by the desktop's names, such as
+`Listed projects`) over what it was given and gave back, and what the agent said on the way to its
+first sentence. `zO` opens every level at once. The turn under way stays open, so you can watch it,
+with its commands, thoughts and tool calls folded on their own.
 
 Plans: the plan an agent proposes in Plan mode shows in full in the transcript, under `Proposed
 plan`. `i` replies to it; to have it carried out, leave Plan mode with `P` first. The task list an
@@ -257,7 +264,7 @@ With Neovim's `'mouse'` option on for Normal mode (the default), the tab works w
   double click acts once. Right-click a thread to open it, start a thread in its project, rename, pin,
   snooze, settle or group it, or open its pull request; a group's heading for the group's actions;
   anywhere else for new thread, search, and filters.
-- **Thread.** Clicking a folded command or task list opens it and clicking its first line folds it again. Clicking
+- **Thread.** Clicking a folded turn, step, command or task list opens it and clicking its first line folds it again. Clicking
   a changed file (`✎`) opens it, a checkpoint opens the diff picker, and in an approval or question
   each `` `a` accept ``-style key, and each numbered option, is a button. Double click still selects
   a word, for copying.
