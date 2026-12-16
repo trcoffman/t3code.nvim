@@ -5,6 +5,10 @@ local store = require("t3code.store")
 
 local M = {}
 
+--- What the desktop's "Ask the agent" sends: the agent picks the revset and sets it with its tool.
+M.AGENT_PROMPT =
+  "Choose the jj revset that holds this thread's work and set it with the `t3_thread_revset` tool, so the Changes view shows that work as one diff. Use one connected stack of this thread's own changes, such as `trunk()..<its bookmark>`, never a megamerge or anything trunk already has. Reply with the revset you chose."
+
 --- The thread's checkout on this machine, for what reads it directly (diffview, `gf`); nil when
 --- the thread is on another machine.
 ---@param thread table a thread shell
@@ -127,7 +131,7 @@ local function pick_from_commit(thread_id, thread)
 end
 
 --- Picks the revset of `thread_id`: ready-made ones with a preview of the files each changes, a
---- stack starting at a commit on the branch, your own text, or none.
+--- stack starting at a commit on the branch, the agent's choice, your own text, or none.
 ---@param thread_id string
 ---@param revset string|nil given on the command line: set it without asking
 function M.choose_revset(thread_id, revset)
@@ -160,6 +164,7 @@ function M.choose_revset(thread_id, revset)
       items[#items + 1] = { label = candidate[1], value = candidate[2], preview = previews[i] }
     end
     items[#items + 1] = { label = "From a commit on this branch…", value = { recent = true } }
+    items[#items + 1] = { label = "Ask the agent to choose…", value = { ask = true } }
     items[#items + 1] = { label = "Type a revset…", value = { custom = true } }
     if current then
       items[#items + 1] = { label = "Clear the revset", value = { clear = true } }
@@ -170,6 +175,14 @@ function M.choose_revset(thread_id, revset)
       on_select = function(choice)
         if choice.revset then
           M.set_revset(thread_id, choice.revset)
+        elseif choice.ask then
+          -- Queued, as the desktop does: a working agent finishes its turn first.
+          require("t3code").send(thread_id, M.AGENT_PROMPT, function(err)
+            if err then
+              return vim.notify("t3code: " .. err.message, vim.log.levels.ERROR)
+            end
+            vim.notify("t3code: asked the agent to choose the thread's revset")
+          end, nil, "queue")
         elseif choice.recent then
           pick_from_commit(thread_id, thread)
         elseif choice.custom then

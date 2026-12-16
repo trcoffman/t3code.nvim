@@ -211,7 +211,7 @@ do
   local labels = vim.tbl_map(function(item) return vim.trim(item.label:gsub("%s+", " ")) end, shown[1].items)
   check("the revset picker offers the current one, ready-made ones, a commit, text, or none", vim.deep_equal(labels, {
     "Current bad(", "@ Working copy change", "trunk()..@ Everything since trunk", "mine() & ~::trunk() My changes not yet on trunk",
-    "From a commit on this branch…", "Type a revset…", "Clear the revset",
+    "From a commit on this branch…", "Ask the agent to choose…", "Type a revset…", "Clear the revset",
   }), vim.inspect(labels))
   check("each previewed with the files it changes, or why it cannot be shown",
     shown[1].items[2].preview:find("- `a.lua` +2 −1", 1, true) and shown[1].items[1].preview:find("Failed to parse revset", 1, true), shown[1].items[1].preview)
@@ -220,7 +220,12 @@ do
   shown[1].on_select({ recent = true })
   check("a stack starts at a commit on the branch, counted from the default branch", calls[2] and calls[2].method == "review.getBranchCommits"
     and calls[2].params.baseRef == "main" and shown[2] and shown[2].items[1].value == "0123456789ab::@", vim.inspect(calls))
-  t3.request, pickers.pick = request, pick
+  local dispatch, sent = t3.dispatch, nil
+  t3.dispatch = function(command, cb) sent = command cb(nil, {}) end
+  shown[1].on_select({ ask = true })
+  check("asking the agent queues the desktop's prompt in the thread", sent and sent.type == "message.dispatch" and sent.threadId == "rt"
+    and sent.text == jj.AGENT_PROMPT and sent.dispatchMode.type == "queue_after_active" and sent.text:find("t3_thread_revset", 1, true), vim.inspect(sent))
+  t3.request, pickers.pick, t3.dispatch = request, pick, dispatch
   store.threads.rt, store.projects.rp = nil, nil
 end
 

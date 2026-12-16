@@ -219,7 +219,8 @@ working tree so the files stay editable; `gH` opens diffview's file history for 
 
 Revsets (jj): `gr` or `:T3Revset` picks the thread's revset: `@`, `trunk()..@`, your unmerged
 changes, a stack from any commit on the branch through `@`, or text you type, each previewed with the
-files it changes. The thread's server reads every revset, so this works the same for a thread on
+files it changes. "Ask the agent to choose…" does what the desktop's "Ask the agent" does: it queues a
+message asking the thread's agent to pick its own stack and set it. The thread's server reads every revset, so this works the same for a thread on
 another machine. `:T3Revset <revset>` sets one directly; the picker also clears it.
 
 The plugin owns that tab: threads open in its content window, one at a time, and `q` in a thread
