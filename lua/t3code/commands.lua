@@ -39,6 +39,9 @@ local function commands()
   local function jj_capable(id, thread)
     return id ~= nil and thread ~= nil
   end
+  local function has_issue(id, thread)
+    return id ~= nil and #require("t3code.issues").links(thread) > 0
+  end
   local function has_gitlab_mr(id, thread)
     local forge = require("t3code.forge")
     return id ~= nil and thread ~= nil and vim.iter(forge.links(thread)):any(function(link) return forge.kind(link) == "gitlab" end)
@@ -111,6 +114,9 @@ local function commands()
     { id = "mr-review", label = "Merge request: review in gitlab.nvim", when = has_gitlab_mr, run = function()
       require("t3code.forge").open_pr(thread_ui().current_thread_id(), { review = true })
     end },
+    { id = "issue", label = "Issue: open…", when = has_issue, run = function() require("t3code.issues").open_issue(thread_ui().current_thread_id()) end },
+    { id = "issue-link", label = "Issue: link one to the thread…", when = has_thread, run = function() require("t3code.issues").link(thread_ui().current_thread_id()) end },
+    { id = "issue-unlink", label = "Issue: unlink from the thread…", when = has_issue, run = function() require("t3code.issues").choose_unlink(thread_ui().current_thread_id()) end },
     { id = "panel", label = "Thread panel: show or hide", when = has_thread, run = function() require("t3code.ui.layout").toggle_context() end },
 
     { id = "restart", label = "Connection: restart", run = function() t3.stop() end },

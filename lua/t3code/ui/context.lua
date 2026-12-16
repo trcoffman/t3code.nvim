@@ -1,5 +1,5 @@
 -- The right-hand panel of the desktop thread view: where the thread runs, how to open it, its
--- branch, the pull request, and what it changed. Each row is a key press away.
+-- branch, the pull request, its issues, and what it changed. Each row is a key press away.
 local store = require("t3code.store")
 
 local M = {}
@@ -14,9 +14,10 @@ local thread_id ---@type string|nil
 local status ---@type table|nil  the last vcs.refreshStatus result for the thread's checkout
 local status_err ---@type string|nil
 local rows = {} ---@type table<integer, fun()>
-local urls = {} ---@type table<integer, string>  the pull or merge request on each of its rows
+local urls = {} ---@type table<integer, string>  the pull or merge request, or issue, on each of its rows
 local refresh_timer ---@type uv.uv_timer_t|nil
 local last_thread_status ---@type string|nil
+local last_issues ---@type string|nil  the linked issues the panel last showed
 
 ---@return integer
 function M.buffer()
@@ -340,6 +341,31 @@ render = function()
       add(("  %s  Push & create %s"):format(forge.icon(kind), forge.noun(kind)), nil, push_and_create_pr)
     end
 
+    -- The issues linked to the thread, beside its pull requests, as the desktop lists them.
+    local issues = require("t3code.issues")
+    local linked = issues.links(thread)
+    for _, link in ipairs(linked) do
+      local open_issue = function()
+        issues.open(link, thread.id)
+      end
+      add(("  %s  %s"):format(issues.ICON, link.displayKey or link.key), "Function", open_issue)
+      urls[#lines] = link.url
+      local title = (link.title or ""):gsub("%s+", " ")
+      if title ~= "" then
+        local room = M.WIDTH - 7
+        if width(title) > room then
+          title = vim.fn.strcharpart(title, 0, room - 1) .. "…"
+        end
+        add("     " .. title, "Comment", open_issue)
+        urls[#lines] = link.url
+      end
+    end
+    if #linked == 0 then
+      add(("  %s  Link an issue"):format(issues.ICON), nil, function()
+        issues.link(thread.id)
+      end)
+    end
+
     local tree = status and status.workingTree
     local files = tree and tree.files or {}
     local total = tree and ("+%d −%d"):format(tree.insertions, tree.deletions) or ""
@@ -434,7 +460,7 @@ end
 ---@param id string|nil
 function M.set_thread(id)
   if id ~= thread_id then
-    thread_id, status, status_err, last_thread_status = id, nil, nil, nil
+    thread_id, status, status_err, last_thread_status, last_issues = id, nil, nil, nil, nil
   end
   render()
   M.refresh()
@@ -449,6 +475,13 @@ function M.on_store_change()
   if thread.status ~= last_thread_status then
     last_thread_status = thread.status
     M.refresh()
+  end
+  -- Linking or unlinking an issue changes the thread, not its checkout: redraw, no re-read.
+  local issues = require("t3code.issues")
+  local seen = table.concat(vim.tbl_map(issues.key, issues.links(thread)), "\1")
+  if seen ~= last_issues then
+    last_issues = seen
+    render()
   end
 end
 
@@ -467,7 +500,7 @@ function M.set_keymaps()
     if url then
       vim.ui.open(url)
     end
-  end, "open the pull/merge request under the cursor in the browser")
+  end, "open the pull/merge request or issue under the cursor in the browser")
   map("e", edit_checkout, "edit the checkout")
   map("r", M.refresh, "refresh")
   map("q", function()

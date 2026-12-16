@@ -1013,6 +1013,9 @@ local function set_keymaps(view)
   map("gp", function()
     require("t3code.forge").open_pr(view.thread_id)
   end, "open the linked pull/merge request (octo.nvim / gitlab.nvim)")
+  map("gi", function()
+    require("t3code.issues").open_issue(view.thread_id)
+  end, "open the linked issue, or link one")
   map("gu", function()
     local thread = store.threads[view.thread_id]
     local parent = thread and thread.lineage and thread.lineage.parentThreadId
@@ -1106,6 +1109,7 @@ local function set_keymaps(view)
     if #require("t3code.forge").links(thread) > 0 then
       items[#items + 1] = { "Open pull/merge request", key("gp") }
     end
+    items[#items + 1] = { #require("t3code.issues").links(thread) > 0 and "Open issue" or "Link an issue…", key("gi") }
     if thread.lineage and thread.lineage.parentThreadId then
       items[#items + 1] = { "Go to the parent thread", key("gu") }
     end

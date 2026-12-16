@@ -136,6 +136,26 @@ remote thread, the merge request opens in the browser. gitlab.nvim holds one mer
 time, and once it is loaded its own commands (summary, discussions, approve, pipeline, merge) act on
 it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitlab.nvim's reviewer.
 
+## Issues
+
+The issues linked to a thread (GitHub and GitLab issues, Linear and Jira tickets, whatever the
+server's trackers read) show in the thread panel under its pull requests, by key and title.
+`gi`, `:T3Issue`, or a panel row opens one in a tab of its own, read live through the server, so
+any tracker looks the same: its state, people, labels, the pull requests that close it, its body,
+and its comments with what happened between them. There:
+
+| Key | Does |
+| --- | ---- |
+| `c` | Write a comment in a split below; `<C-s>` or `:w` posts it, `:q` drops it |
+| `s` | Move the issue to another of its tracker's states |
+| `L` | Link the issue to the thread, or unlink it |
+| `o` | Load older comments |
+| `r` / `<C-b>` / `q` | Refresh / open in the browser / close |
+
+The winbar lists only what the tracker and your account allow. A thread with no issue offers to
+link one: `gi`, `:T3Issue!`, the panel's `Link an issue`, or the palette pick from the project's open
+issues. Linking needs a server with issue tracking; an older one says so when asked.
+
 ## Commands
 
 | Command | Does |
@@ -152,13 +172,14 @@ it. `:T3PR!` or the palette's "Merge request: review" opens it straight in gitla
 | `:T3Diff` | Pick which of the thread's changes to review in diffview |
 | `:T3Revset [revset]` | Pick the thread's jj revset, or set the one given |
 | `:T3PR[!]` | Open the thread's pull request in octo.nvim, or its merge request in gitlab.nvim (`!`: in gitlab.nvim's reviewer), in a new tab rooted at the thread's checkout |
+| `:T3Issue[!]` | Open the thread's linked issue, asking which when it has several, or link one when it has none (`!`: link another) |
 | `:T3EnvAdd <link> [name]` | Add a remote environment from a pairing link |
 | `:T3Envs` | List the environments; reconnect or forget one |
 | `:T3Restart` | Drop the connection; the next command reconnects |
 
 Thread buffer: `i` or `<CR>` write a message (`<C-s>` sends; while the agent works it steers the
 current turn, and `<M-s>` queues the message for after it instead), `<C-c>` interrupt, `a` / `A` / `d`
-accept, accept for the session, or decline a pending request, `gp` pull or merge request, `gr` jj revset, `gu` up to the parent thread (a subagent's, or the one a fork came from),
+accept, accept for the session, or decline a pending request, `gp` pull or merge request, `gi` issue, `gr` jj revset, `gu` up to the parent thread (a subagent's, or the one a fork came from),
 `r` refresh, `q` back to the sidebar.
 
 Like the desktop composer, the winbar and the box under the transcript show the model, its
@@ -202,9 +223,9 @@ agent keeps while it works is folded to how far along it is and the step it is o
 `▸ Tasks 2/5 · Write the tests`; `za` or a click opens every step.
 
 Thread panel: the right edge shows where the thread runs, as the desktop app does: the machine,
-`Edit checkout`, the project's actions, the branch, the pull request (or `Push & create PR`), and
-the changed files with their line counts. `<Tab>` in a thread moves into it, `<CR>` acts on a row,
-`<C-b>` on a pull or merge request opens it in the browser (as octo.nvim's does), `gc` hides or
+`Edit checkout`, the project's actions, the branch, the pull request (or `Push & create PR`), its
+issues (or `Link an issue`), and the changed files with their line counts. `<Tab>` in a thread moves into it, `<CR>` acts on a row,
+`<C-b>` on a pull or merge request, or an issue, opens it in the browser (as octo.nvim's does), `gc` hides or
 shows it. Once the screen is too narrow for the thread's text at `max_width` beside it (182 columns
 with the default widths; 120 with `max_width = false`), the panel steps aside for the thread; `gc`
 or `<Tab>` then floats it over the thread's right edge, and leaving it, `q` or `<Esc>` puts it

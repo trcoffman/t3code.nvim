@@ -69,6 +69,18 @@ local commands = {
     bang = true,
     desc = "Open the thread's pull request (octo.nvim) or merge request (gitlab.nvim; ! opens the reviewer)",
   },
+  T3Issue = {
+    fn = function(args)
+      local id = require("t3code.ui.thread").current_thread_id()
+      if not id then
+        return vim.notify("t3code: open a thread first", vim.log.levels.INFO)
+      end
+      local issues = require("t3code.issues")
+      if args.bang then issues.link(id) else issues.open_issue(id) end
+    end,
+    bang = true,
+    desc = "Open the thread's linked issue, or link one (!: link another)",
+  },
   T3Commands = { fn = function() require("t3code.commands").open() end, desc = "Command palette for T3 Code" },
   T3Threads = { fn = function() t3().threads() end, desc = "Pick a T3 Code thread" },
   T3Archived = { fn = function() require("t3code.pickers").threads({ archived = true }) end, desc = "Pick an archived thread" },
