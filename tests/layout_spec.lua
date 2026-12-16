@@ -153,17 +153,23 @@ t3.open("A")
 check(vim.api.nvim_win_get_width(sidebar_win()) == 50, "the layout keeps the width the user chose")
 
 -- New threads: pick the project (the suggested one first), then where it runs (the project's
--- default first), then the composer opens.
+-- default first), then what it starts on, then the composer opens.
 do
   local thread_ui = require("t3code.ui.thread")
-  local request, compose, pick, when_ready = t3.request, thread_ui.compose, pickers.pick, pickers.when_ready
+  local workspace = require("t3code.workspace")
+  local request, compose, pick, when_ready, move = t3.request, thread_ui.compose, pickers.pick, pickers.when_ready, workspace.move
   pickers.when_ready = function(fn) fn() end -- the stubbed client never syncs
   local seen, composed = {}, nil
+  local vcs_kind = "git"
   t3.request = function(method, _, cb)
+    if method == "vcs.refreshStatus" then
+      return cb(nil, { vcs = vcs_kind == "jj" and { kind = "jj", changeId = "ztsspxwm", bookmarks = { "megamerge" } } or { kind = "git" } })
+    end
     if method ~= "vcs.listRefs" then return request(method, _, cb) end
     cb(nil, { isRepo = true, refs = {
-      { name = "main", isDefault = true },
       { name = "feat", worktreePath = "/elsewhere/feat" },
+      { name = "main", isDefault = true, current = true, worktreePath = dir_b },
+      { name = "fix" },
     } })
   end
   thread_ui.compose = function(opts) composed = opts end
@@ -172,31 +178,76 @@ do
     seen[#seen + 1] = { title = opts.title, first = opts.items[1].label, labels = vim.tbl_map(function(i) return i.label end, opts.items) }
     return opts.on_select(opts.items[table.remove(answers, 1) or 1].value)
   end
-  local launched
+  local launched, moved
   local launch = t3.launch
   t3.launch = function(project, _, _, strategy) launched = { project = project, strategy = strategy } end
+  workspace.move = function(project, path, ref, cb) moved = { path = path, ref = ref } cb(true) end
+  local function start(...)
+    seen, composed, launched, moved, answers = {}, nil, nil, nil, { ... }
+    thread_ui.new(store.projects.p2)
+    if composed then composed.on_send("hi", {}) end
+    return seen
+  end
 
   store.projects.p2.defaultThreadEnvMode = nil
-  thread_ui.new(store.projects.p2)
+  start()
   check(seen[1] and seen[1].title == "T3 project" and seen[1].first:find("^two") ~= nil, "the suggested project is listed first: " .. vim.inspect(seen[1]))
-  check(seen[2] and seen[2].title == "Run the thread in" and seen[2].first:find("^This checkout") ~= nil, "then where it runs, the checkout first by default: " .. vim.inspect(seen[2]))
-  local labels = table.concat(seen[2] and seen[2].labels or {}, "\n")
-  check(labels:find("New git worktree from main", 1, true) and labels:find("another bookmark", 1, true) and labels:find("/elsewhere/feat", 1, true),
-    "every workspace choice is offered:\n" .. labels)
+  check(seen[2] and seen[2].title == "Run the thread in" and vim.deep_equal(seen[2].labels, {
+    "This checkout  (" .. dir_b .. ")", "New git worktree", "Existing worktree  feat  (/elsewhere/feat)",
+  }), "then where it runs, the checkout first by default: " .. vim.inspect(seen[2]))
+  check(seen[3] and seen[3].title == "Start the thread on top of" and vim.deep_equal(seen[3].labels, {
+    "What it has checked out now  (main)", "main  (default)", "fix",
+  }), "then what it starts on, what is checked out first; a branch another worktree has is left out: " .. vim.inspect(seen[3]))
   check(composed and composed.title == "New thread in two", "then the composer opens")
-  composed.on_send("hi", {})
-  check(launched and launched.project.id == "p2" and launched.strategy.type == "root", "and sending starts it in the chosen place")
+  check(launched and launched.project.id == "p2" and launched.strategy.type == "root" and not moved, "and sending starts it on the checkout as it is")
 
-  seen, composed, launched = {}, nil, nil
+  start(1, 1, 3)
+  check(moved and moved.path == dir_b and moved.ref == "fix", "picking a branch moves the checkout onto it")
+  check(launched and launched.strategy.type == "root", "and starts there once it has moved")
+
+  start(1, 3, 3)
+  check(seen[3] and seen[3].first == "What it has checked out now  (feat)", "an existing worktree offers what it has checked out")
+  check(moved and moved.path == "/elsewhere/feat" and moved.ref == "fix", "and moves that worktree, not the project's")
+  check(launched and launched.strategy.type == "existing_worktree" and launched.strategy.worktreePath == "/elsewhere/feat" and launched.strategy.branch == nil,
+    "the thread runs there, and the server records the branch it moved to: " .. vim.inspect(launched and launched.strategy))
+
+  start(1, 2, 2)
+  check(seen[3] and seen[3].title == "Start the new git worktree on top of" and vim.deep_equal(seen[3].labels, {
+    "main  (default)", "feat", "fix", "Type a commit id or revision…",
+  }), "a new worktree asks for its base, the default first: " .. vim.inspect(seen[3]))
+  check(launched and launched.strategy.type == "worktree" and launched.strategy.baseRef == "feat" and not moved, "and starts from the one picked")
+
   store.projects.p2.defaultThreadEnvMode = "worktree"
-  answers = { 1, 1 }
-  thread_ui.new(store.projects.p2)
-  check(seen[2] and seen[2].first:find("^New git worktree from main") ~= nil, "a project that defaults to worktrees lists a new one first")
-  composed.on_send("hi", {})
-  check(launched and launched.strategy.type == "worktree" and launched.strategy.baseRef == "main", "and <CR> takes it")
+  start(1, 1, 1)
+  check(seen[2] and seen[2].first == "New git worktree", "a project that defaults to worktrees lists a new one first")
+  check(launched and launched.strategy.type == "worktree" and launched.strategy.baseRef == "main", "and <CR> <CR> takes it from the default branch")
   store.projects.p2.defaultThreadEnvMode = nil
 
-  t3.request, thread_ui.compose, pickers.pick, t3.launch, pickers.when_ready = request, compose, pick, launch, when_ready
+  -- The server says whether the repository is a jj one; the wording follows it.
+  vcs_kind = "jj"
+  start(1, 1, 1)
+  check(seen[3] and seen[3].first == "What it has checked out now  (ztsspxwm megamerge)", "the checkout names the change the server says it has: " .. vim.inspect(seen[3]))
+  start(1, 2, 1)
+  check(seen[2] and seen[2].labels[2] == "New jj workspace" and seen[3] and seen[3].title == "Start the new jj workspace on top of",
+    "a jj repository makes jj workspaces: " .. vim.inspect(seen[2]))
+
+  -- Moving goes through the server, which turns a thread running in that checkout away first.
+  workspace.move = move
+  local calls, told = {}, nil
+  t3.request = function(method, params, cb, env) calls[#calls + 1] = { method, params, env } cb(nil, { refName = params.refName }) end
+  local notify = vim.notify
+  vim.notify = function(text) told = text end
+  local ok
+  workspace.move({ id = "p9", workspaceRoot = "/r", _env = "vps" }, "/r/", "main", function(result) ok = result end)
+  check(ok and #calls == 1 and calls[1][1] == "vcs.switchRef" and vim.deep_equal(calls[1][2], { cwd = "/r/", refName = "main" }) and calls[1][3] == "vps",
+    "moving asks the project's server to switch the checkout: " .. vim.inspect(calls))
+  store.threads.busy = { id = "busy", title = "Busy", projectId = "p9", _env = "vps", activeRunId = "r1" }
+  calls, ok = {}, nil
+  workspace.move({ id = "p9", workspaceRoot = "/r", _env = "vps" }, "/r/", "main", function(result) ok = result end)
+  check(ok == false and #calls == 0 and told and told:find("Busy is running in", 1, true), "but not while a thread runs there: " .. tostring(told))
+  store.threads.busy, vim.notify = nil, notify
+
+  t3.request, thread_ui.compose, pickers.pick, t3.launch, pickers.when_ready, workspace.move = request, compose, pick, launch, when_ready, move
 end
 
 do -- the thread panel comes and goes with the screen's width, as when a kitty split opens beside nvim

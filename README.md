@@ -281,15 +281,20 @@ With Neovim's `'mouse'` option on for Normal mode (the default), the tab works w
 
 ## New threads
 
-`:T3New`, the palette's "New thread…" and the sidebar's `n` all go through the same three steps:
+`:T3New`, the palette's "New thread…" and the sidebar's `n` all go through the same four steps:
 
 1. **Project.** The project you're in (the current directory's, or in the sidebar the one under the
    cursor) is listed first, so `<CR>` takes it.
-2. **Where it runs.** This checkout, a new jj workspace or git worktree from the default branch, a new
-   one from another bookmark or commit you pick or type, or an existing one. The project's own default
-   (the desktop app's "new threads run in" setting) is listed first. A project that isn't a repository
-   skips this step.
-3. **The prompt.** The composer opens; sending it starts the thread.
+2. **Where it runs.** This checkout, a new jj workspace or git worktree, or one that already exists.
+   The project's own default (the desktop app's "new threads run in" setting) is listed first.
+3. **What it starts on.** For a new one, its base: the default branch first, then the other bookmarks
+   or branches, or a commit or revision you type. For one that exists, what it has checked out now is
+   first, so `<CR>` starts the thread there as it is; or pick a bookmark or branch to move it onto
+   first, as the desktop's branch picker does (in jj a new change on top of it, in git a switch to the
+   branch). Moving happens when you pick, and not while a thread is running in that checkout.
+4. **The prompt.** The composer opens; sending it starts the thread.
+
+A project that isn't a repository skips steps 2 and 3.
 
 ## Questions and the tab's directory
 
