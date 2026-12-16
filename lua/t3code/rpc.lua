@@ -22,7 +22,8 @@ local function failure(exit)
     if cause._tag == "Fail" then
       local err = cause.error
       if type(err) == "table" then
-        return { message = err.message or err._tag or "request failed", tag = err._tag, raw = err }
+        -- Some errors carry their explanation as `detail` (jj's own words for a bad revset).
+        return { message = err.message or err.detail or err._tag or "request failed", tag = err._tag, raw = err }
       end
       return { message = tostring(err), raw = err }
     elseif cause._tag == "Die" then

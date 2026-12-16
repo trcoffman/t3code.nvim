@@ -96,15 +96,19 @@ local function open_whole(projection)
   diffview(scopes[base.scopeId].cwd, base.ref)
 end
 
+--- The revset's diff, from the base to the head the server resolved it to.
 ---@param thread table
 ---@param revset string
 local function open_revset(thread, revset)
-  local cwd = jj.cwd(thread)
-  local range, err = jj.range(cwd, revset)
-  if not range then
-    return vim.notify("t3code: " .. err, vim.log.levels.ERROR)
-  end
-  diffview(cwd, ("%s..%s"):format(range.base, range.head))
+  jj.diff(thread, revset, nil, function(range, err)
+    if not range then
+      return vim.notify("t3code: " .. err, vim.log.levels.ERROR)
+    end
+    if not range.base then
+      return vim.notify("t3code: the revset " .. revset .. " selects no changes", vim.log.levels.INFO)
+    end
+    diffview(jj.cwd(thread), ("%s..%s"):format(range.base, range.head))
+  end)
 end
 
 --- Another ref to compare the branch against, remembered for this thread.
@@ -277,15 +281,21 @@ function M.open(thread_id, opts)
   end)
 end
 
---- A thread on another machine has no checkout here to open in diffview, so each run's changes
---- come from the server as a patch.
+--- A thread on another machine has no checkout here to open in diffview, so its changes come
+--- from the server as patches: each run's, and the thread's revset in a jj repository.
 function M.open_remote(thread_id, thread)
-  require("t3code").request("orchestration.getThreadProjection", { threadId = thread_id }, function(err, projection)
-    if err then
-      return vim.notify("t3code: " .. err.message, vim.log.levels.ERROR)
+  local t3 = require("t3code")
+  local projection, status, pending = nil, nil, 2
+  local function offer()
+    if not projection then
+      return
     end
     local _, _, ready = index(projection)
+    local revset = thread.vcsScope and thread.vcsScope.revset
     local items = {}
+    if revset then
+      items[#items + 1] = { label = "Revset  " .. revset, value = { revset = revset } }
+    end
     for _, checkpoint in ipairs(ready) do
       if checkpoint.appRunOrdinal then
         items[#items + 1] = {
@@ -294,13 +304,26 @@ function M.open_remote(thread_id, thread)
         }
       end
     end
+    if revset or (status and status.vcs and status.vcs.kind == "jj") then
+      items[#items + 1] = { label = revset and "Edit revset…" or "Choose revset…", value = { choose = true } }
+    end
     if #items == 0 then
       return vim.notify(("t3code: no runs with changes yet in this thread on %s"):format(require("t3code.envs").label(thread._env)), vim.log.levels.INFO)
     end
     require("t3code.pickers").pick({
-      title = "Changes in a run (on " .. require("t3code.envs").label(thread._env) .. ")",
+      title = "Changes (on " .. require("t3code.envs").label(thread._env) .. ")",
       items = items,
       on_select = function(checkpoint)
+        if checkpoint.choose then
+          return jj.choose_revset(thread_id)
+        elseif checkpoint.revset then
+          return jj.diff(thread, checkpoint.revset, { patch = true }, function(result, diff_err)
+            if not result then
+              return vim.notify("t3code: " .. diff_err, vim.log.levels.ERROR)
+            end
+            scratch_diff("revset", result.diff)
+          end)
+        end
         local run = checkpoint.appRunOrdinal
         require("t3code").request(
           "orchestration.getTurnDiff",
@@ -310,11 +333,29 @@ function M.open_remote(thread_id, thread)
               return vim.notify("t3code: " .. diff_err.message, vim.log.levels.ERROR)
             end
             scratch_diff(("run-%d"):format(run), result.diff)
-          end
+          end,
+          thread._env
         )
       end,
     })
-  end)
+  end
+  local function done()
+    pending = pending - 1
+    if pending == 0 then
+      offer()
+    end
+  end
+  t3.request("orchestration.getThreadProjection", { threadId = thread_id }, function(err, result)
+    if err then
+      vim.notify("t3code: " .. err.message, vim.log.levels.ERROR)
+    end
+    projection = result
+    done()
+  end, thread._env)
+  t3.request("vcs.refreshStatus", { cwd = jj.server_cwd(thread), localOnly = true }, function(err, result)
+    status = not err and result or nil
+    done()
+  end, thread._env)
 end
 
 --- File history over the thread's checkout, for tracing a change through earlier commits.

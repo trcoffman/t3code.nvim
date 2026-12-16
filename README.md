@@ -118,8 +118,8 @@ list is that machine's own.
 `https://` is carried by `openssl s_client`, which checks the certificate against the host name, so
 `openssl` must be on your `PATH`; Neovim has no TLS of its own. `http://` is accepted for a trusted
 LAN or tailnet address. A remote thread's files are not on this machine, so what needs them is
-unavailable for it: opening files and `gf`, diffview, jj revsets, and running project actions. `:T3Diff`
-shows a run's patch from the server instead.
+unavailable for it: opening files and `gf`, diffview, and running project actions. `:T3Diff`
+shows a run's patch, or the thread's jj revset, from the server instead.
 
 ## Pull and merge requests
 
@@ -218,8 +218,9 @@ changes the base. `gD` skips the picker and opens everything the thread changed,
 working tree so the files stay editable; `gH` opens diffview's file history for the checkout.
 
 Revsets (jj): `gr` or `:T3Revset` picks the thread's revset: `@`, `trunk()..@`, your unmerged
-changes, a stack from any recent change through `@`, or text you type, each previewed with the
-changes it selects. `:T3Revset <revset>` sets one directly; the picker also clears it.
+changes, a stack from any commit on the branch through `@`, or text you type, each previewed with the
+files it changes. The thread's server reads every revset, so this works the same for a thread on
+another machine. `:T3Revset <revset>` sets one directly; the picker also clears it.
 
 The plugin owns that tab: threads open in its content window, one at a time, and `q` in a thread
 returns to the sidebar. Opening a thread from a picker switches to the tab.
@@ -342,8 +343,8 @@ selection (or current line) quoted with its file and line range.
 
 ## Jujutsu
 
-This needs the jj support in the [fork](https://github.com/trcoffman/t3code) of T3 Code. A thread can follow a jj revset instead of a git branch. `:T3Revset` sets it and the plugin
-resolves it with `jj` for `:T3Diff`. In a colocated jj repository, jj commit ids are git ids, so
+This needs the jj support in the [fork](https://github.com/trcoffman/t3code) of T3 Code. A thread can follow a jj revset instead of a git branch. `:T3Revset` sets it and the server
+resolves it for `:T3Diff`; the plugin runs no `jj` itself. In a colocated jj repository, jj commit ids are git ids, so
 the diff reads the same checkpoints the desktop app does. New threads that ask for a worktree
 become jj workspaces on the server.
 

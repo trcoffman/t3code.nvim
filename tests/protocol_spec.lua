@@ -163,6 +163,67 @@ do
   settings.reset()
 end
 
+-- Revsets: the thread's own server reads them, on this machine or another; the plugin runs no jj.
+do
+  local request, pickers = t3.request, require("t3code.pickers")
+  local pick = pickers.pick
+  local jj = require("t3code.jj")
+  store.projects.rp = { id = "rp", title = "R", workspaceRoot = "/srv/r", _env = "vps" }
+  local thread = { id = "rt", projectId = "rp", title = "R", _env = "vps", worktreePath = "/srv/r-ws" }
+  store.threads.rt = thread
+  local calls = {}
+  t3.request = function(method, params, cb, env)
+    calls[#calls + 1] = { method = method, params = params, env = env }
+    if method == "review.getDiffPreview" then
+      if params.revset == "bad(" then
+        return cb({ message = "Error: Failed to parse revset", tag = "VcsRevsetError" })
+      elseif params.revset == "none()" then
+        return cb(nil, { sources = { { baseRef = vim.NIL, headRef = vim.NIL, files = {}, diff = "" } } })
+      end
+      return cb(nil, { sources = { { baseRef = "b1", headRef = "h1", files = { { path = "a.lua", additions = 2, deletions = 1 } }, diff = params.metadataOnly and "" or "PATCH" } } })
+    elseif method == "vcs.listRefs" then
+      return cb(nil, { isRepo = true, refs = { { name = "feat" }, { name = "main", isDefault = true } } })
+    elseif method == "review.getBranchCommits" then
+      return cb(nil, { commits = { { sha = "0123456789abcdef", subject = "Do it", committedAt = "2026-12-01T00:00:00Z" } } })
+    end
+    cb({ message = "unexpected " .. method })
+  end
+
+  local got
+  jj.diff(thread, "trunk()..@", nil, function(result) got = result end)
+  check("a revset is read by the thread's server, in its checkout there, files only",
+    calls[1].method == "review.getDiffPreview" and calls[1].env == "vps"
+      and vim.deep_equal(calls[1].params, { cwd = "/srv/r-ws", revset = "trunk()..@", metadataOnly = true })
+      and got.base == "b1" and got.head == "h1" and got.files[1].path == "a.lua", vim.inspect(calls[1]))
+  jj.diff(thread, "@", { patch = true }, function(result) got = result end)
+  check("and with its patch when asked", calls[2].params.metadataOnly == nil and got.diff == "PATCH")
+  jj.diff(thread, "none()", nil, function(result) got = result end)
+  check("a revset that selects nothing has no base", got and got.base == nil and #got.files == 0)
+  local err
+  jj.diff(thread, "bad(", nil, function(result, e) got, err = result, e end)
+  check("jj's complaint comes back as the error", got == nil and err == "Error: Failed to parse revset")
+
+  local shown = {}
+  pickers.pick = function(opts) shown[#shown + 1] = opts end
+  calls = {}
+  thread.vcsScope = { kind = "jj", revset = "bad(" }
+  jj.choose_revset("rt")
+  local labels = vim.tbl_map(function(item) return vim.trim(item.label:gsub("%s+", " ")) end, shown[1].items)
+  check("the revset picker offers the current one, ready-made ones, a commit, text, or none", vim.deep_equal(labels, {
+    "Current bad(", "@ Working copy change", "trunk()..@ Everything since trunk", "mine() & ~::trunk() My changes not yet on trunk",
+    "From a commit on this branch…", "Type a revset…", "Clear the revset",
+  }), vim.inspect(labels))
+  check("each previewed with the files it changes, or why it cannot be shown",
+    shown[1].items[2].preview:find("- `a.lua` +2 −1", 1, true) and shown[1].items[1].preview:find("Failed to parse revset", 1, true), shown[1].items[1].preview)
+  check("every preview came from the server", #calls == 4 and vim.iter(calls):all(function(c) return c.method == "review.getDiffPreview" and c.env == "vps" end))
+  calls = {}
+  shown[1].on_select({ recent = true })
+  check("a stack starts at a commit on the branch, counted from the default branch", calls[2] and calls[2].method == "review.getBranchCommits"
+    and calls[2].params.baseRef == "main" and shown[2] and shown[2].items[1].value == "0123456789ab::@", vim.inspect(calls))
+  t3.request, pickers.pick = request, pick
+  store.threads.rt, store.projects.rp = nil, nil
+end
+
 -- A file opened from T3 Code gets its own repository's root as the tab's directory.
 local repo = vim.fn.tempname()
 vim.fn.mkdir(repo .. "/.git", "p")
