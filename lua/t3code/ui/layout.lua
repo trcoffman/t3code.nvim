@@ -211,7 +211,10 @@ local gutters = {} ---@type table<integer, integer> each window's padding, by wi
 ---@param width integer
 local function set_gutter(win, width)
   gutters[win] = width > 0 and width or nil
-  vim.wo[win].statuscolumn = width > 0 and ("%%{%%v:lua.require't3code.ui.layout'.gutter(%d)%%}"):format(width) or ""
+  -- Local to the window, as :setlocal is: set as :set does, every tab or window opened from it
+  -- (diffview's, say) would start with the padding and no line numbers.
+  local value = width > 0 and ("%%{%%v:lua.require't3code.ui.layout'.gutter(%d)%%}"):format(width) or ""
+  vim.api.nvim_set_option_value("statuscolumn", value, { win = win, scope = "local" })
 end
 
 --- The padding the layout gives `win`. Neovim reports a new 'statuscolumn' width only once it has
@@ -382,7 +385,7 @@ local function fit()
   end
   if panel then
     set_gutter(panel, pad_right)
-    vim.wo[panel].winbar = (" "):rep(pad_right) .. "%#Title# Thread"
+    vim.api.nvim_set_option_value("winbar", (" "):rep(pad_right) .. "%#Title# Thread", { win = panel, scope = "local" })
     vim.api.nvim_win_set_width(panel, panel_width + pad_right)
   end
   local width = vim.api.nvim_win_get_width(content) - pad_left

@@ -183,6 +183,24 @@ r = row()
 local dragged_at, dragged_width = text_at(r)
 check(find(r, "sidebar").width == 50 and dragged_width == 100 and dragged_at == at and span(r) == 320, "a sidebar dragged to 50 stays 50, and the text stays put: " .. describe(r))
 
+-- The padding is the layout's windows' own: a tab opened from the thread or the panel, as
+-- diffview opens one, starts without it.
+for _, kind in ipairs({ "markdown", "t3code-context" }) do
+  local leaked = lua([[
+    local kind = ...
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == kind then vim.api.nvim_set_current_win(w) end
+    end
+    local padded = vim.wo.statuscolumn ~= ""
+    vim.cmd("tabnew")
+    local out = { padded = padded, statuscolumn = vim.wo.statuscolumn, winbar = vim.wo.winbar }
+    vim.cmd("tabclose")
+    return out
+  ]], kind)
+  check(leaked.padded and leaked.statuscolumn == "" and leaked.winbar == "",
+    ("a tab opened from the %s window starts without its padding: %s"):format(kind, vim.inspect(leaked)))
+end
+
 stdin:write(vim.mpack.encode({ 2, "nvim_command", { "qa!" } }))
 vim.wait(2000, function() return child:is_closing() end)
 vim.cmd(failures == 0 and "qa!" or "cq!")
