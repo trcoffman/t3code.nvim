@@ -252,7 +252,7 @@ The plugin owns that tab: threads open in its content window, one at a time, and
 returns to the sidebar. Opening a thread from a picker switches to the tab.
 
 The sidebar lists threads in the desktop app's sections: Pinned, Threads, Working (a run is under
-way and nothing waits on you), Snoozed, and Settled. `<CR>` or `l` on a section header opens it, `h` closes it (or, on a thread, jumps to its header); Snoozed and
+way and nothing waits on you; the thread you last sent to comes first), Snoozed, and Settled. `<CR>` or `l` on a section header opens it, `h` closes it (or, on a thread, jumps to its header); Snoozed and
 Settled start folded. A section lists 15 threads; `<CR>` on "… N more" shows the rest, and "▴ show fewer" (or folding the section) goes back to 15. Each thread takes two lines: the full title, then (when it needs an approval or answer) "needs you", its pull requests (`#123 #124`, coloured by open, merged, closed or draft, with `+N` past two), its project if you have more than one, and its age. `j` and `k` move between threads.
 
 The thread open beside the sidebar is marked: both its lines get a background (`T3SidebarCurrent`), a bar

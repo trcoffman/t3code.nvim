@@ -268,6 +268,20 @@ check("settled and pinned hold running threads", ids(placed.settled) == "settled
 check("working excludes threads waiting on you", ids(placed.working) == "working")
 check("woke, raised-hand, asking and idle stay in the main list", ids(placed.active) == "woke,raised-hand,asking,idle")
 
+-- Working is ordered by the last send, so a thread's streaming updates never move it.
+do
+  local working = sidebar.sections({
+    thread("streaming", { activeRunId = "r", createdAt = "2026-05-01T00:00:00Z", updatedAt = "2026-05-01T00:59:00Z",
+      latestUserAuthoredMessageAt = "2026-05-01T00:10:00Z" }),
+    thread("sent-later", { activeRunId = "r", createdAt = "2026-05-01T00:00:00Z", updatedAt = "2026-05-01T00:30:00Z",
+      latestUserAuthoredMessageAt = "2026-05-01T00:20:00Z", latestRunRequestedAt = "2026-05-01T00:05:00Z" }),
+    thread("run-only", { activeRunId = "r", createdAt = "2026-05-01T00:00:00Z", latestRunRequestedAt = "2026-05-01T00:15:00Z" }),
+    thread("b-tie", { activeRunId = "r", createdAt = "2026-05-01T00:01:00Z" }),
+    thread("a-tie", { activeRunId = "r", createdAt = "2026-05-01T00:01:00Z" }),
+  }, now).working
+  check("working lists the last sent first, ties by id", ids(working) == "sent-later,run-only,streaming,a-tie,b-tie", ids(working))
+end
+
 -- Thread groups: one heading's worth of threads stays together, and reads as none while the setting is off.
 do
   local groups = require("t3code.groups")

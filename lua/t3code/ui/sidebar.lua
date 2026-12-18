@@ -143,6 +143,25 @@ function M.sections(threads, now)
     end
     return (a.pinnedAt or "") > (b.pinnedAt or "")
   end)
+  -- Working holds still while its threads stream: the desktop orders it by when you last sent, newest
+  -- first, not by the last update, which every event of a run moves.
+  local sent = {}
+  for _, thread in ipairs(out.working) do
+    local authored = thread.latestUserAuthoredMessageAt
+    if authored == nil then
+      authored = thread.latestRunRequestedAt
+    end
+    sent[thread] = math.max(parse_time(thread.createdAt) or 0, parse_time(authored) or 0)
+  end
+  table.sort(out.working, function(a, b)
+    if sent[a] ~= sent[b] then
+      return sent[a] > sent[b]
+    end
+    if a.id ~= b.id then
+      return a.id < b.id
+    end
+    return (a._env or "") < (b._env or "")
+  end)
   table.sort(out.snoozed, function(a, b)
     return (a.snoozedUntil or "") < (b.snoozedUntil or "")
   end)
