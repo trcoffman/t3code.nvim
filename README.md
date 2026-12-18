@@ -255,6 +255,11 @@ The sidebar lists threads in the desktop app's sections: Pinned, Threads, Workin
 way and nothing waits on you), Snoozed, and Settled. `<CR>` or `l` on a section header opens it, `h` closes it (or, on a thread, jumps to its header); Snoozed and
 Settled start folded. A section lists 15 threads; `<CR>` on "… N more" shows the rest, and "▴ show fewer" (or folding the section) goes back to 15. Each thread takes two lines: the full title, then (when it needs an approval or answer) "needs you", its pull requests (`#123 #124`, coloured by open, merged, closed or draft, with `+N` past two), its project if you have more than one, and its age. `j` and `k` move between threads.
 
+The thread open beside the sidebar is marked: both its lines get a background (`T3SidebarCurrent`), a bar
+at the left edge (`T3SidebarCurrentBar`), and a bold title (`T3SidebarCurrentTitle`). When it is in a folded group,
+the group's heading carries the bar; in a folded section, the section's header ends in `▌open`. The colours come from
+your colorscheme (`Visual`'s background, `Special`'s foreground), and a `:highlight` of your own for these groups wins.
+
 Sidebar: `<CR>` open or fold, `n` new thread (the project of the thread under the cursor is listed first), `/` search, `fp` filter by project, `fe` filter by environment,
 `F` clear the filters, `R` redraw, `q` close the tab. On a thread, here or opened: `gR` rename, `gk` pin, `gz` snooze, `gs` settle (these
 three undo themselves), `gG` [group](#thread-groups).

@@ -152,6 +152,30 @@ vim.api.nvim_exec_autocmds("WinResized", {})
 t3.open("A")
 check(vim.api.nvim_win_get_width(sidebar_win()) == 50, "the layout keeps the width the user chose")
 
+-- The open thread's rows are marked in the sidebar, and the mark follows the thread shown.
+do
+  local ns = vim.api.nvim_get_namespaces()["t3code.sidebar"]
+  local function marked()
+    local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(sidebar.buffer(), ns, 0, -1, { details = true })) do
+      if m[4].virt_text then
+        out[#out + 1] = { line = vim.api.nvim_buf_get_lines(sidebar.buffer(), m[2], m[2] + 1, false)[1], row = m[4].line_hl_group ~= nil }
+      end
+    end
+    return out
+  end
+  local rows = marked()
+  check(#rows == 2 and rows[1].row and rows[2].row and rows[1].line:find("A", 1, true) ~= nil, "the open thread's two rows are marked")
+  t3.open("B")
+  rows = marked()
+  check(#rows == 2 and rows[1].line:find("B", 1, true) ~= nil, "opening another thread moves the mark")
+  local buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_delete(buf, { force = true })
+  sidebar.refresh()
+  check(#marked() == 0, "with no thread open, nothing is marked")
+  t3.open("A") -- back to this directory: the runtimepath above is relative to it
+end
+
 -- New threads: pick the project (the suggested one first), then where it runs (the project's
 -- default first), then what it starts on, then the composer opens.
 do

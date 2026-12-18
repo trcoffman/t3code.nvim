@@ -8,6 +8,35 @@ local groups = require("t3code.groups")
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("t3code.sidebar")
+local BAR = "▌"
+
+--- The open thread's rows: a background across the sidebar, an accent bar at the left edge, and a
+--- bold title, all taken from the colorscheme and set as defaults, so a `:highlight` of your own wins.
+local function define_highlights()
+  local function attr(names, key)
+    for _, name in ipairs(names) do
+      local hl = vim.api.nvim_get_hl(0, { name = name, link = false })
+      if hl[key] then
+        return hl[key]
+      end
+    end
+  end
+  local bg = attr({ "Visual", "PmenuSel", "CursorLine" }, "bg")
+  local accent = attr({ "Special", "Function", "DiagnosticInfo" }, "fg")
+  local title = attr({ "Title", "Normal" }, "fg")
+  if bg then
+    vim.api.nvim_set_hl(0, "T3SidebarCurrent", { default = true, bg = bg })
+  else
+    vim.api.nvim_set_hl(0, "T3SidebarCurrent", { default = true, link = "Visual" })
+  end
+  vim.api.nvim_set_hl(0, "T3SidebarCurrentBar", { default = true, fg = accent, bg = bg, bold = true })
+  vim.api.nvim_set_hl(0, "T3SidebarCurrentTitle", { default = true, fg = title, bg = bg, bold = true })
+end
+define_highlights()
+vim.api.nvim_create_autocmd("ColorScheme", {
+  group = vim.api.nvim_create_augroup("t3code.sidebar.highlights", {}),
+  callback = define_highlights,
+})
 local WIDTH = 42
 local THREADS_PER_SECTION = 15
 local RENDER_MS = 80
@@ -168,6 +197,8 @@ local function render()
   state.width = win ~= -1 and vim.api.nvim_win_get_width(win) or nil
   local cols = win ~= -1 and state.width - vim.fn.getwininfo(win)[1].textoff or chosen_width
   local lines, marks, nodes = {}, {}, {}
+  local open_id = require("t3code.ui.thread").shown_thread_id()
+  local current_rows = {} ---@type table<integer, "row"|"bar"|"end"> 0-based: the open thread's rows, or a fold hiding it
   -- The widest a line would be uncut: the layout widens the sidebar to it when the screen has room.
   local need = WIDTH
   local function needs(columns)
@@ -220,7 +251,15 @@ local function render()
       title = vim.fn.strcharpart(title, 0, room - 1) .. "…"
     end
     local node = { kind = "thread", id = thread.id, group = group_id }
-    add(("%s  %s %s"):format(indent, icon, title), node, { { 0, #indent + 2 + #icon, STATUS_HL[thread.status] or "Comment" } })
+    local is_open = thread.id == open_id
+    local first_hls = { { 0, #indent + 2 + #icon, STATUS_HL[thread.status] or "Comment" } }
+    if is_open then
+      first_hls[2] = { #indent + 2 + #icon + 1, -1, "T3SidebarCurrentTitle" }
+    end
+    add(("%s  %s %s"):format(indent, icon, title), node, first_hls)
+    if is_open then
+      current_rows[#lines - 1] = "row"
+    end
     -- The second line: what it needs from you, its pull requests, its project, and its age.
     local segments = {}
     if thread.pendingRuntimeRequest ~= nil then
@@ -262,6 +301,9 @@ local function render()
       meta = vim.fn.strcharpart(meta, 0, cols - 2) .. "…"
     end
     add(meta, vim.tbl_extend("force", node, { meta = true }), hls)
+    if is_open then
+      current_rows[#lines - 1] = "row"
+    end
   end
 
   --- A group's heading: how many threads it lists here and, folded, what the most urgent one needs.
@@ -293,6 +335,10 @@ local function render()
       { #text, -1, "Comment" },
       urgent and { #text + #count + #" · ", -1, urgent_hl } or nil,
     })
+    -- Folded, the group hides the open thread: its heading carries the mark instead.
+    if folded and vim.iter(members):any(function(thread) return thread.id == open_id end) then
+      current_rows[#lines - 1] = "bar"
+    end
   end
 
   local any = false
@@ -310,6 +356,9 @@ local function render()
         { kind = "section", id = section.id },
         { { 0, -1, section.hl } }
       )
+      if collapsed and vim.iter(threads):any(function(thread) return thread.id == open_id end) then
+        current_rows[#lines - 1] = "end"
+      end
       if not collapsed then
         -- What a page counts is rows: a thread, or a folded group with all it holds.
         local limit = state.expanded_all[section.id] and math.huge or THREADS_PER_SECTION
@@ -367,11 +416,26 @@ local function render()
       vim.api.nvim_buf_set_extmark(state.buf, ns, row, from, { end_col = to, hl_group = group })
     end
   end
+  for row, how in pairs(current_rows) do
+    vim.api.nvim_buf_set_extmark(state.buf, ns, row, 0, {
+      line_hl_group = how == "row" and "T3SidebarCurrent" or nil,
+      -- A thread's rows and a group's heading start with a space, so the bar covers nothing; a
+      -- section's heading starts with its arrow, so it says so at the end instead.
+      virt_text = how == "end" and { { " " .. BAR .. "open", "T3SidebarCurrentBar" } } or { { BAR, "T3SidebarCurrentBar" } },
+      virt_text_pos = how == "end" and "eol" or "overlay",
+      priority = 200,
+    })
+  end
   state.nodes = nodes
   if need ~= wanted then
     wanted = need
     require("t3code.ui.layout").refit_soon()
   end
+end
+
+--- Redraws now: the open thread changed, and the mark should move with it.
+function M.refresh()
+  render()
 end
 
 local function schedule_render()
@@ -593,6 +657,11 @@ local function set_keymaps(buf)
 end
 
 M.WIDTH = WIDTH
+
+--- Redraws after the current batch of changes, as a store change does.
+function M.refresh_soon()
+  schedule_render()
+end
 
 --- The width the sidebar should open at: the default until the user resizes it.
 function M.width()

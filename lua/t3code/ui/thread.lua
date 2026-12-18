@@ -1222,6 +1222,7 @@ function M.open(thread_id)
   local function show(buf)
     local _, previous = layout.show(buf)
     last_shown = thread_id
+    require("t3code.ui.sidebar").refresh()
     local thread = store.threads[thread_id]
     local project = thread and store.projects[thread.projectId]
     layout.set_cwd(thread and (thread.worktreePath or (project and project.workspaceRoot)) or nil)
@@ -1271,6 +1272,7 @@ function M.open(thread_id)
   ---@type t3code.ThreadView
   local view = { thread_id = thread_id, buf = buf, items = {}, index = {}, chosen = {} }
   views[thread_id] = view
+  require("t3code.ui.sidebar").refresh() -- `show` ran before the view was known
   set_keymaps(view)
   render(view)
 
@@ -1304,6 +1306,9 @@ function M.open(thread_id)
         view.stream.cancel()
       end
       views[thread_id] = nil
+      if last_shown == thread_id then
+        require("t3code.ui.sidebar").refresh_soon()
+      end
     end,
   })
 end
@@ -1321,6 +1326,13 @@ end
 function M.items(thread_id)
   local view = views[thread_id]
   return view and view.items or {}
+end
+
+--- The thread most recently put in the content window, while its buffer lives: the one the sidebar
+--- marks as open.
+---@return string|nil
+function M.shown_thread_id()
+  return last_shown and views[last_shown] and last_shown or nil
 end
 
 function M.current_thread_id()
